@@ -1,0 +1,105 @@
+# RipToolkits
+
+[English](README.en.md) · 简体中文
+
+视频编码工具箱，基于 Python + PySide6。
+
+## 功能概览
+
+### 视频重编码（已实现）
+
+- 输入媒体 / AviSynth / VapourSynth 脚本，解码成 Y4M 管道后由原生 x264 / x265 压制；输入文件可直接拖入窗口。
+  - VapourSynth（`.vpy`）：由系统 PATH 中的 `vspipe` 解码。
+  - AviSynth（`.avs` / `.avsi`）：由内置 FFmpeg 的 `avisynth` demuxer 解码，需系统安装 **64 位 AviSynth+**（32 位 AviSynth 无法配合 64 位 FFmpeg）。
+- **x264 / x265 均可选 8-bit 或 10-bit**（x264 默认 8-bit，x265 默认 10-bit，切换编码器时自动切换到各自默认值）；输出裸流后缀 x264 → `.264`、x265 → `.hevc`。
+- 只输出视频裸流（`.264` / `.hevc`），不保留音轨、字幕与数据流。
+- 码率控制：CRF / 2-Pass（CRF 模式下目标码率置灰，2-Pass 模式下 CRF 值置灰）。
+- Preset（默认 `veryslow`）/ Tuning / Profile、自定义编码参数（原生 `--key value` 写法）、额外解码输入参数。
+- 可按当前参数新增 / 重命名 / 删除模板，模板保存在 EXE 同目录的 `template/templates.json`。
+- 重编码页直接展示任务队列与任务详情；点队列标题栏中的「新建压制任务」按钮才打开新建任务窗口，窗口布局与原来的新建任务界面一致。
+- 任务队列（关闭软件后自动保存到 `queue.json`，下次启动恢复）、实时进度 / 速度 / 耗时、命令行与日志、启动 / 暂停 / 继续 / 终止。
+
+### 其他功能
+
+- **视频 Demux / 视频 Remux**：界面占位，规划中（暂未实现）。
+- **设置**：界面语言（English / 简体中文 / 繁體中文）、深浅主题、默认输出目录、日志有效期（默认 30 天，0 表示不清理）、GitHub Releases 更新检查。
+- 深色 / 浅色两套现代化科技风主题，可实时切换（默认浅色）。
+- 内置 FFmpeg / FFprobe **9.1**（gyan.dev essentials build，仅用于解码）、**x264 r3222**（8/10-bit）与 **x265 4.3+171**（8/10-bit，MSVC VS2026 PGO 构建）原生编码器，无需额外安装；版本号显示在「设置 → 关于」。
+
+## 编码链路
+
+压制采用「解码为 Y4M 管道 → 原生编码器压制」两段式，只输出裸流。
+
+### 1. 解码
+
+- 普通媒体文件：8-bit 用 `ffmpeg -i 输入 -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p -`，10-bit 用 `ffmpeg -i 输入 -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p10le -`（需加 `-strict -1`）；编码器通过 `--output-depth 8` 或 `--output-depth 10` 匹配。
+- VapourSynth 脚本（`.vpy`）：`vspipe -c y4m 脚本.vpy -`，由 VapourSynth 计算脚本结果并输出 Y4M（脚本自身的位深由编码器 `--output-depth` 转换到所选的 8/10-bit）；需要在 PATH 中安装 VapourSynth 的 `vspipe`。
+- AviSynth 脚本（`.avs` / `.avsi`）：8-bit 用 `ffmpeg -f avisynth -i 脚本.avs -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p -`，10-bit 用 `ffmpeg -f avisynth -i 脚本.avs -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p10le -`；`-f avisynth` 显式指定 demuxer，否则 FFmpeg 无法识别脚本文本；需要系统安装 64 位 AviSynth+。
+
+### 2. 压制
+
+原生 `x264` / `x265` 从 stdin 读取 Y4M 管道，输出 H.264 / HEVC 裸流。
+
+- CRF：`--crf <值>`；2-Pass：`--pass 1/2 --bitrate <码率> --stats <统计文件>`。
+- 保留完整原生日志，例如 `x264 [info]: consecutive B-frames: ...`、`x265 [info]: Main 10 profile ...` 等编码器统计行。
+- 2-Pass 的第一遍始终只分析视频。
+
+> 关于位深：内置 x264 r3222 与 x265 4.3+171 均支持 8-bit / 10-bit 编码，界面提供位深下拉框（x264 默认 8-bit、x265 默认 10-bit）；profile 选项由「编码器 + 位深」共同决定：x264 8-bit 可选 Baseline / Main / High（默认 High），x264 10-bit 仅 High 10，x265 8-bit 仅 Main，x265 10-bit 仅 Main 10。
+
+## 任务列表：进度、速度与耗时
+
+任务列表中的「进度」和「速度」含义不同：
+
+- **进度**：任务完成了多少。x264 直接解析原生输出的百分比；x265 按「已编码帧数 ÷ 预估总帧数 × 100%」计算（预估总帧数由 FFprobe 读取的源时长 × 帧率得到）。2-Pass 会把两遍合并显示：第一遍占 0–50%，第二遍占 50–100%。任务完成后显示 100%；若读不到源视频信息，编码过程中会显示 0%，但仍可正常完成编码，结束时跳到 100%。
+- **速度**：编码有多快。取自原生编码器的 `fps` 倍率，例如 `45.6 fps` 表示每秒编码 45.6 帧。暂停、完成或终止时显示为 `-`。
+- **耗时**：任务实际花费的墙钟时间，每秒刷新，暂停时长不计入；格式为 `x小时x分钟`，不足一小时只显示 `x分钟`。
+
+简单说：**进度 = 完成多少，速度 = 有多快**。
+
+## 输出与文件位置
+
+- 默认输出名格式为 `<原名>_<x264或x265>_<8bit或10bit>_<YYYYMMDDHHMMSS>.<扩展名>`，切换编码器或位深时自动生成的路径同步更新（x264 → `.264`，x265 → `.hevc`）。
+- 默认输出目录为 EXE 同目录的 `output` 文件夹。
+- 模板文件位于 EXE 同目录的 `template` 文件夹，不需管理员权限即可写入。
+- 编码日志位于 EXE 同目录的 `log` 文件夹，按功能分为 `reencode`、`remux`、`demux` 三个子目录；每个重编码任务一个 UTF-8 日志文件，包含任务开始 / 结束时间、总耗时、每遍开始 / 结束时间与耗时、命令行与结束状态。日志保留原生 x264/x265 的完整统计输出，耗时使用 `h/m/s` 英文单位，模块之间保留一个空行、模块内不留空行。任务详情的「日志」页显示同样的内容。
+- 软件运行日志按日期写在 EXE 同目录的 `log/app-YYYY-MM-DD.log`，记录启动 / 退出、设置变更、模板操作、任务状态与异常；超过 1 MiB 会轮转为 `app-YYYY-MM-DD-<时间戳>.archive.log`，最多保留 5 份归档。
+- 「设置 → 日志 → 日志有效期」默认 30 天：启动时和修改该设置时，会自动删除 `log` 下修改时间超过有效期的 `*.log` 文件；设为 0 表示不清理。
+
+## 运行
+
+```bash
+pip install -r requirements.txt
+python main.py
+```
+
+源码运行时会优先使用 `resources/ffmpeg/`（ffmpeg、ffprobe）与 `resources/encoder/`（x264、x265）下的内置工具；若目录中没有，则使用 PATH 中的同名命令。
+
+> 仓库未收录 `ffmpeg.exe` / `ffprobe.exe`：单个文件约 110 MB，超过 GitHub 单文件 100 MB 上限。若要从源码构建，请自行下载 [gyan.dev FFmpeg 9.1 essentials](https://www.gyan.dev/ffmpeg/builds/)（GPLv3），解压后将两个 exe 放入 `resources/ffmpeg/`；发布的单文件 EXE 已内置这两个工具，无需额外操作。
+
+## 构建（Windows 单文件版）
+
+产物为 `dist/RipToolkits-v1.0.0-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
+
+```bash
+python -m PyInstaller --clean --noconfirm --onefile --windowed ^
+  --name RipToolkits-v1.0.0-win-x64 --icon resources/app_icon.ico ^
+  --distpath dist --workpath build ^
+  --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
+  --add-data "resources/check_mark.png;resources" ^
+  --add-data "resources/combo_arrow_light.png;resources" ^
+  --add-data "resources/combo_arrow_dark.png;resources" ^
+  --add-binary "resources/ffmpeg/ffmpeg.exe;resources/ffmpeg" ^
+  --add-binary "resources/ffmpeg/ffprobe.exe;resources/ffmpeg" ^
+  --add-binary "resources/encoder/x264.exe;resources/encoder" ^
+  --add-binary "resources/encoder/x265.exe;resources/encoder" ^
+  --add-binary "resources/encoder/libx265_main12.dll;resources/encoder" main.py
+```
+
+## 许可与补充说明
+
+> 内置 FFmpeg 9.1 essentials build 采用 GPLv3 许可；x264（GPLv2+）与 x265（GPLv2+）同样为 GPL 许可，随 EXE 分发时请遵守相应许可证要求。
+
+- 默认输出只含视频（无音轨、字幕、数据流），且为裸流（`.264` / `.hevc`）。2-Pass 的第一遍始终只分析视频。
+- 「自定义编码参数」使用 x264 / x265 原生命令行写法（`--key value`），也接受 `key=value` 与冒号分隔的字典写法；程序会自动转换并保留值中自带的冒号，例如 `--psy-rd 0.8:0.0`。
+- 任务按顺序执行；暂停 / 继续基于进程挂起实现，终止会结束当前解码与编码进程，已写入的部分输出文件不会被自动删除。
+- 2-Pass 会先执行一遍静音分析，再执行正式编码；两遍的进度合并显示为 0–100%（详见「任务列表：进度、速度与耗时」）。

@@ -1,0 +1,31 @@
+[
+  {
+    "name": "1080p High Quality",
+    "encoder": "x264 (AVC)",
+    "architecture": "64-bit (x64)",
+    "mode": "CRF",
+    "crf": 18.0,
+    "bitrate": 8000,
+    "preset": "veryslow",
+    "tune": "<None>",
+    "profile": "High",
+    "custom_params": "",
+    "avs2yuv": "",
+    "variant": "8-bit",
+    "keep_tracks": false
+  },
+  {
+    "name": "1080p Fast",
+    "encoder": "x264 (AVC)",
+    "architecture": "64-bit (x64)",
+    "mode": "CRF",
+    "crf": 22.0,
+    "bitrate": 8000,
+    "preset": "veryfast",
+    "tune": "<None>",
+    "profile": "High",
+    "custom_params": "",
+    "avs2yuv": "",
+    "variant": "8-bit"
+  }
+]
