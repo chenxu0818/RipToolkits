@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Build artifacts
+build/
+dist/
+
+# Runtime data
+log/
+output/
+queue.json
+
+# Large bundled binaries (over GitHub's 100 MB per-file limit).
+# Download the FFmpeg 9.1 essentials build from gyan.dev and place
+# ffmpeg.exe / ffprobe.exe in resources/ffmpeg/ before building from source.
+# The released single-file EXE already contains them.
+resources/ffmpeg/ffmpeg.exe
+resources/ffmpeg/ffprobe.exe
