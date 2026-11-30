@@ -97,6 +97,8 @@ python -m PyInstaller --clean --noconfirm --onefile --windowed ^
 
 ## 许可与补充说明
 
+本项目采用 **GPLv3** 许可，详见仓库根目录的 `LICENSE` 文件。
+
 > 内置 FFmpeg 9.1 essentials build 采用 GPLv3 许可；x264（GPLv2+）与 x265（GPLv2+）同样为 GPL 许可，随 EXE 分发时请遵守相应许可证要求。
 
 - 默认输出只含视频（无音轨、字幕、数据流），且为裸流（`.264` / `.hevc`）。2-Pass 的第一遍始终只分析视频。

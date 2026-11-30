@@ -97,6 +97,8 @@ python -m PyInstaller --clean --noconfirm --onefile --windowed ^
 
 ## License and Notes
 
+This project is licensed under the **GPLv3**. See the `LICENSE` file in the repository root.
+
 > The bundled FFmpeg 9.1 essentials build uses the GPLv3 license; x264 (GPLv2+) and x265 (GPLv2+) are also GPL-licensed. Please comply with the corresponding license terms when distributing the executable.
 
 - Default output contains video only (no audio, subtitle, or data streams) and is an elementary stream (`.264` / `.hevc`). The first pass of 2-Pass always analyzes video only.
