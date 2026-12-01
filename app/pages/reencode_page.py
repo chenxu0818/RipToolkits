@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
@@ -152,7 +153,10 @@ class FileDropLineEdit(QLineEdit):
 class ReencodePage(QWidget):
     messageChanged = Signal(str, str)
 
-    COLUMNS = ["no", "source", "output", "status", "progress", "speed", "elapsed"]
+    # ETA is sampled on its own timer (not per progress line) to keep the
+    # estimate stable and avoid flooding the log with calculation noise.
+    ETA_RECALC_SECONDS = 5
+    COLUMNS = ["no", "source", "output", "status", "progress", "speed", "elapsed", "eta"]
 
     def __init__(self, settings, runner, theme: str, parent=None):
         super().__init__(parent)
@@ -176,6 +180,13 @@ class ReencodePage(QWidget):
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._tick_elapsed)
         self._elapsed_timer.start()
+        # ETA: sample progress every N seconds, smooth the rate with EMA.
+        self._eta_samples: dict[int, tuple[float, float]] = {}
+        self._eta_values: dict[int, float] = {}
+        self._eta_timer = QTimer(self)
+        self._eta_timer.setInterval(self.ETA_RECALC_SECONDS * 1000)
+        self._eta_timer.timeout.connect(self._tick_eta)
+        self._eta_timer.start()
         self.setAcceptDrops(True)
         self._build_ui()
         self._apply_templates()
@@ -486,6 +497,7 @@ class ReencodePage(QWidget):
         self.table.setColumnWidth(4, 100)
         self.table.setColumnWidth(5, 100)
         self.table.setColumnWidth(6, 100)
+        self.table.setColumnWidth(7, 100)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.setItemDelegateForColumn(1, PathDelegate(self.table))
@@ -551,6 +563,62 @@ class ReencodePage(QWidget):
         if not job.started_at or job.status == "queued":
             return "-"
         return format_elapsed(job.elapsed_seconds)
+
+    def _eta_text(self, job: EncodeJob) -> str:
+        if job.status != "running":
+            return "-"
+        seconds = self._eta_values.get(job.id)
+        if seconds is None:
+            return "-"
+        return self._format_eta(seconds)
+
+    @staticmethod
+    def _format_eta(seconds: float) -> str:
+        """Human-friendly remaining time: seconds / minutes / hours."""
+        total = max(0, int(seconds))
+        if total < 60:
+            return f"{total}秒"
+        if total < 3600:
+            minutes, secs = divmod(total, 60)
+            return f"{minutes}分{secs}秒"
+        hours, remainder = divmod(total, 3600)
+        return f"{hours}小时{remainder // 60}分"
+
+    def _tick_eta(self) -> None:
+        """Sample progress on a slow timer and derive an ETA with a smoothed rate.
+
+        Runs purely in memory: no runtime/encoding log writes here, so a long
+        job cannot inflate the log with per-sample calculation noise.
+        """
+        now = time.monotonic()
+        model = self.table.model()
+        for job in self.runner.jobs:
+            if job.status != "running" or not job.started_at:
+                self._eta_samples.pop(job.id, None)
+                self._eta_values.pop(job.id, None)
+                continue
+            progress = job.progress
+            previous = self._eta_samples.get(job.id)
+            self._eta_samples[job.id] = (now, progress)
+            if previous is None:
+                continue
+            prev_time, prev_progress = previous
+            elapsed = now - prev_time
+            gained = progress - prev_progress
+            # Guard against timer jitter, pass transitions (progress may jump)
+            # and stalls: only a steady advance yields a usable rate.
+            if elapsed <= 0 or gained <= 0 or gained > 25:
+                continue
+            rate = gained / elapsed  # percent per second
+            value = (100.0 - progress) / rate
+            old = self._eta_values.get(job.id)
+            # Exponential moving average keeps the number from bouncing.
+            self._eta_values[job.id] = value if old is None else 0.6 * old + 0.4 * value
+            row = self._job_rows.get(job.id)
+            if row is not None:
+                item = model.item(row, 7)
+                if item is not None:
+                    item.setText(self._eta_text(job))
 
     @staticmethod
     def _row(*widgets) -> QHBoxLayout:
@@ -1000,7 +1068,8 @@ class ReencodePage(QWidget):
             items[4].setData(job.progress, Qt.UserRole + 1)
             items[5].setText(job.speed)
             items[6].setText(self._elapsed_text(job))
-            for column in (0, 3, 4, 5, 6):
+            items[7].setText(self._eta_text(job))
+            for column in (0, 3, 4, 5, 6, 7):
                 items[column].setTextAlignment(Qt.AlignCenter)
             for column in (1, 2):
                 items[column].setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -1046,6 +1115,7 @@ class ReencodePage(QWidget):
             progress_item.setData(job.progress, Qt.UserRole + 1)
             model.item(row, 5).setText(job.speed)
             model.item(row, 6).setText(self._elapsed_text(job))
+            model.item(row, 7).setText(self._eta_text(job))
         if job.id == self._selected_id:
             self._show_details()
         self._update_buttons()

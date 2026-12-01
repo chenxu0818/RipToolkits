@@ -46,15 +46,16 @@ Native `x264` / `x265` reads the Y4M pipe from stdin and writes H.264 / HEVC ele
 
 > Bit depth: the bundled x264 r3222 and x265 4.3+171 both support 8-bit and 10-bit encoding. The UI exposes a bit-depth selector (x264 defaults to 8-bit, x265 to 10-bit). Profiles are determined jointly by the encoder and bit depth: x264 8-bit offers Baseline / Main / High (High by default), x264 10-bit only High 10, x265 8-bit only Main, and x265 10-bit only Main 10.
 
-## Task List: Progress, Speed, and Elapsed Time
+## Task List: Progress, Speed, Elapsed Time, and Remaining
 
 Progress and speed have different meanings in the task list:
 
 - **Progress**: how much of the task is done. x264 parses the percentage directly from its native output. x265 calculates it as `encoded frames ÷ estimated total frames × 100%` (the estimated total comes from the source duration × frame rate read by FFprobe). For 2-Pass, both passes are merged: pass 1 accounts for 0–50% and pass 2 for 50–100%. A completed task shows 100%; if source information cannot be read, progress stays at 0% during encoding but the job still finishes and jumps to 100% at the end.
 - **Speed**: how fast encoding runs. It comes from the native encoder's `fps` multiplier; for example, `45.6 fps` means 45.6 frames per second. It shows `-` when paused, finished, or stopped.
 - **Elapsed time**: the wall-clock time spent on the task, refreshed once per second. Paused time is excluded. The format is `xh xm` (`x小时x分钟` in Chinese), and durations under one hour show only the minutes.
+- **Remaining**: estimated time left, derived from current progress. Progress is sampled every 5 seconds, the rate is smoothed with an exponential moving average, and the result shows seconds under one minute or minutes and seconds within an hour. It shows `-` during the first sampling window (no rate baseline yet), and when paused, finished, or stopped. The calculation stays in memory and is never written to the log.
 
-In short: **progress = how much is done, speed = how fast it runs**.
+In short: **progress = how much is done, speed = how fast it runs, remaining = roughly how long is left**.
 
 ## Output and File Locations
 
@@ -78,11 +79,11 @@ When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe)
 
 ## Build (Windows Single-File)
 
-The output is `dist/RipToolkits-v1.0.0-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
+The output is `dist/RipToolkits-v1.0.1-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.0.0-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.0.1-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^

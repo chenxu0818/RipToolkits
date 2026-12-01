@@ -46,15 +46,16 @@
 
 > 关于位深：内置 x264 r3222 与 x265 4.3+171 均支持 8-bit / 10-bit 编码，界面提供位深下拉框（x264 默认 8-bit、x265 默认 10-bit）；profile 选项由「编码器 + 位深」共同决定：x264 8-bit 可选 Baseline / Main / High（默认 High），x264 10-bit 仅 High 10，x265 8-bit 仅 Main，x265 10-bit 仅 Main 10。
 
-## 任务列表：进度、速度与耗时
+## 任务列表：进度、速度、耗时与预计剩余
 
 任务列表中的「进度」和「速度」含义不同：
 
 - **进度**：任务完成了多少。x264 直接解析原生输出的百分比；x265 按「已编码帧数 ÷ 预估总帧数 × 100%」计算（预估总帧数由 FFprobe 读取的源时长 × 帧率得到）。2-Pass 会把两遍合并显示：第一遍占 0–50%，第二遍占 50–100%。任务完成后显示 100%；若读不到源视频信息，编码过程中会显示 0%，但仍可正常完成编码，结束时跳到 100%。
 - **速度**：编码有多快。取自原生编码器的 `fps` 倍率，例如 `45.6 fps` 表示每秒编码 45.6 帧。暂停、完成或终止时显示为 `-`。
 - **耗时**：任务实际花费的墙钟时间，每秒刷新，暂停时长不计入；格式为 `x小时x分钟`，不足一小时只显示 `x分钟`。
+- **预计剩余**：按当前进度推算的剩余时间。每 5 秒采样一次进度并计算速率，用指数移动平均平滑后估算，不足 1 分钟显示秒、1 小时内显示分秒；前一个采样周期（尚无速率基准）、暂停、完成或终止时显示为 `-`。计算仅在内存中进行，不写入日志。
 
-简单说：**进度 = 完成多少，速度 = 有多快**。
+简单说：**进度 = 完成多少，速度 = 有多快，预计剩余 = 大约还要多久**。
 
 ## 输出与文件位置
 
@@ -78,11 +79,11 @@ python main.py
 
 ## 构建（Windows 单文件版）
 
-产物为 `dist/RipToolkits-v1.0.0-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
+产物为 `dist/RipToolkits-v1.0.1-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.0.0-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.0.1-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^
