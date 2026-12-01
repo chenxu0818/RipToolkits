@@ -562,9 +562,25 @@ class ReencodePage(QWidget):
             layout.addWidget(button)
 
     @staticmethod
-    def _elapsed_text(job: EncodeJob) -> str:
+    def _format_duration_en(seconds: float) -> str:
+        """English duration: 1h 23m 18s, omitting zero-leading units."""
+        total = max(0, int(seconds))
+        hours, remainder = divmod(total, 3600)
+        minutes, secs = divmod(remainder, 60)
+        parts = []
+        if hours:
+            parts.append(f"{hours}h")
+        if minutes:
+            parts.append(f"{minutes}m")
+        if secs or not parts:
+            parts.append(f"{secs}s")
+        return " ".join(parts)
+
+    def _elapsed_text(self, job: EncodeJob) -> str:
         if not job.started_at or job.status == "queued":
             return "-"
+        if i18n().language == "en":
+            return self._format_duration_en(job.elapsed_seconds)
         return format_elapsed(job.elapsed_seconds)
 
     def _eta_text(self, job: EncodeJob) -> str:
@@ -573,6 +589,8 @@ class ReencodePage(QWidget):
         seconds = self._eta_values.get(job.id)
         if seconds is None:
             return "-"
+        if i18n().language == "en":
+            return self._format_duration_en(seconds)
         return self._format_eta(seconds)
 
     @staticmethod
@@ -726,7 +744,7 @@ class ReencodePage(QWidget):
                 continue
             item = model.item(row, 6)
             if item is not None:
-                item.setText(format_elapsed(job.elapsed_seconds))
+                item.setText(self._elapsed_text(job))
 
     # ---- form actions ----------------------------------------------------
     def _browse_input(self) -> None:
