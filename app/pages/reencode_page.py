@@ -498,8 +498,11 @@ class ReencodePage(QWidget):
         self.table.setColumnWidth(5, 100)
         self.table.setColumnWidth(6, 100)
         self.table.setColumnWidth(7, 100)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        table_header = self.table.horizontalHeader()
+        for column in (0, 3, 4, 5, 6, 7):
+            table_header.setSectionResizeMode(column, QHeaderView.Fixed)
+        table_header.setSectionResizeMode(1, QHeaderView.Stretch)
+        table_header.setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.setItemDelegateForColumn(1, PathDelegate(self.table))
         self.table.setItemDelegateForColumn(2, PathDelegate(self.table))
         self.table.setItemDelegateForColumn(4, ProgressDelegate(self.colors, self))
@@ -1079,8 +1082,11 @@ class ReencodePage(QWidget):
                 elif column == 2:
                     item.setToolTip(job.output)
                 model.setItem(row, column, item)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        table_header = self.table.horizontalHeader()
+        for column in (0, 3, 4, 5, 6, 7):
+            table_header.setSectionResizeMode(column, QHeaderView.Fixed)
+        table_header.setSectionResizeMode(1, QHeaderView.Stretch)
+        table_header.setSectionResizeMode(2, QHeaderView.Stretch)
         if self._selected_id is not None:
             row = self._job_rows.get(self._selected_id)
             if row is not None:

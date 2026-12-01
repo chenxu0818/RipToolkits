@@ -79,11 +79,11 @@ python main.py
 
 ## 构建（Windows 单文件版）
 
-产物为 `dist/RipToolkits-v1.0.1-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
+产物为 `dist/RipToolkits-v1.0.2-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.0.1-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.0.2-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^

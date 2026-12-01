@@ -42,8 +42,7 @@ class MainWindow(QMainWindow):
         icon_path = resource_dir() / "resources" / "app_icon.ico"
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
-        self.setMinimumSize(1360, 860)
-        self.resize(1360, 860)
+        self.setFixedSize(1360, 860)
 
         central = QWidget()
         central.setObjectName("central")

@@ -79,11 +79,11 @@ When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe)
 
 ## Build (Windows Single-File)
 
-The output is `dist/RipToolkits-v1.0.1-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
+The output is `dist/RipToolkits-v1.0.2-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.0.1-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.0.2-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^
