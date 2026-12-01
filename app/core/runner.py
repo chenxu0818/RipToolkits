@@ -37,6 +37,16 @@ _X264_PROGRESS_RE = re.compile(
 _X265_PROGRESS_RE = re.compile(
     r"(\d+)\s+frames?:\s*([\d.]+)\s*fps", re.IGNORECASE
 )
+# Final summary emitted once encoding ends. Used to show the average speed of
+# a finished job instead of "-".
+# x264: "encoded 156576 frames, 6.82 fps, 8124.72 kb/s"
+_X264_FINAL_RE = re.compile(
+    r"encoded\s+\d+\s+frames?,\s*([\d.]+)\s*fps", re.IGNORECASE
+)
+# x265: "encoded 24 frames in 0.39s (62.34 fps), 5878.15 kb/s, Avg QP:24.46"
+_X265_FINAL_RE = re.compile(
+    r"encoded\s+\d+\s+frames?\s+in\s+[\d.]+s\s*\(\s*([\d.]+)\s*fps", re.IGNORECASE
+)
 # Fatal encoder diagnostics. x264/x265 print these on stderr and may keep the
 # process alive for a while (or exit with a crash) after emitting them; the job
 # must fail as soon as they appear instead of staying "running" forever.
@@ -299,6 +309,7 @@ class JobRunner(QObject):
         job.progress = 0.0
         job.elapsed = 0.0
         job.speed = "-"
+        job.final_speed = "-"
         job.error = ""
         self.current = job
         output_dir = Path(job.output).parent
@@ -545,6 +556,8 @@ class JobRunner(QObject):
             if not self._pass_failed and _FATAL_ENCODER_RE.search(line):
                 self._pass_failed = True
                 fatal = line
+            # Capture the final average fps from the encoder summary line.
+            self._parse_final_speed(job, line)
             # Live progress lines are discarded from the saved log but parsed.
             if self._parse_progress(job, line):
                 continue
@@ -557,6 +570,15 @@ class JobRunner(QObject):
             # Defer so Qt can finish delivering the current stderr batch.
             QTimer.singleShot(0, lambda j=job: self._finalize_failed_pass(j, -1, "EncoderError"))
         self.jobChanged.emit(job)
+
+    @staticmethod
+    def _parse_final_speed(job: EncodeJob, line: str) -> None:
+        """Remember the encoder's final average fps for a finished job."""
+        match = _X264_FINAL_RE.search(line)
+        if not match:
+            match = _X265_FINAL_RE.search(line)
+        if match:
+            job.final_speed = f"{match.group(1)} fps"
 
     def _parse_progress(self, job: EncodeJob, line: str) -> bool:
         """Return True when the line was a transient progress update."""
@@ -632,10 +654,10 @@ class JobRunner(QObject):
             self._start_pass()
             return
 
-        # Job complete.
+        # Job complete. Show the encoder's final average fps instead of "-".
         job.status = "finished"
         job.progress = 100.0
-        job.speed = "-"
+        job.speed = job.final_speed if job.final_speed != "-" else "-"
         cleanup_2pass_files(job)
         self._write_job_end(job)
         self._write_log_lines(job, ["[result] finished"])

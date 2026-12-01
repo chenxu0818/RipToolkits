@@ -107,6 +107,7 @@ class EncodeJob:
     status: str = "queued"
     progress: float = 0.0
     speed: str = "-"
+    final_speed: str = "-"
     duration: float = 0.0
     total_frames: int = 0
     elapsed: float = 0.0
@@ -162,6 +163,7 @@ class EncodeJob:
             "status": self.status,
             "progress": self.progress,
             "speed": self.speed,
+            "final_speed": self.final_speed,
             "duration": self.duration,
             "total_frames": self.total_frames,
             "elapsed": self.elapsed,
@@ -180,7 +182,7 @@ class EncodeJob:
 def job_from_dict(data: dict) -> EncodeJob:
     """Rebuild a job from persisted JSON, tolerating older snapshots."""
     allowed = {
-        "id", "input", "output", "options", "status", "progress", "speed",
+        "id", "input", "output", "options", "status", "progress", "speed", "final_speed",
         "duration", "total_frames", "elapsed", "command", "log", "log_file", "error",
         "started_at", "finished_at", "paused_seconds", "paused_at", "wall_elapsed",
     }
