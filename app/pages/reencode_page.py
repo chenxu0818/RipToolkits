@@ -49,7 +49,6 @@ from ..core.encoder import (
     VARIANTS,
     EncodeJob,
     default_profile,
-    format_elapsed,
     avisynth_available,
     is_avisynth_script,
     is_vapoursynth_script,
@@ -576,12 +575,27 @@ class ReencodePage(QWidget):
             parts.append(f"{secs}s")
         return " ".join(parts)
 
+    @staticmethod
+    def _format_duration_zh(seconds: float) -> str:
+        """Chinese duration: 1时 23分 48秒, omitting zero-leading units."""
+        total = max(0, int(seconds))
+        hours, remainder = divmod(total, 3600)
+        minutes, secs = divmod(remainder, 60)
+        parts = []
+        if hours:
+            parts.append(f"{hours}时")
+        if minutes:
+            parts.append(f"{minutes}分")
+        if secs or not parts:
+            parts.append(f"{secs}秒")
+        return " ".join(parts)
+
     def _elapsed_text(self, job: EncodeJob) -> str:
         if not job.started_at or job.status == "queued":
             return "-"
         if i18n().language == "en":
             return self._format_duration_en(job.elapsed_seconds)
-        return format_elapsed(job.elapsed_seconds)
+        return self._format_duration_zh(job.elapsed_seconds)
 
     def _eta_text(self, job: EncodeJob) -> str:
         if job.status != "running":
@@ -591,19 +605,7 @@ class ReencodePage(QWidget):
             return "-"
         if i18n().language == "en":
             return self._format_duration_en(seconds)
-        return self._format_eta(seconds)
-
-    @staticmethod
-    def _format_eta(seconds: float) -> str:
-        """Human-friendly remaining time: seconds / minutes / hours."""
-        total = max(0, int(seconds))
-        if total < 60:
-            return f"{total}秒"
-        if total < 3600:
-            minutes, secs = divmod(total, 60)
-            return f"{minutes}分{secs}秒"
-        hours, remainder = divmod(total, 3600)
-        return f"{hours}小时{remainder // 60}分"
+        return self._format_duration_zh(seconds)
 
     def _tick_eta(self) -> None:
         """Sample progress on a slow timer and derive an ETA with a smoothed rate.
