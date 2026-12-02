@@ -10,7 +10,6 @@ import urllib.request
 
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractSpinBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -124,14 +123,22 @@ def _version_tuple(text: str) -> tuple:
 
 
 class _NoWheelSpinBox(QSpinBox):
-    """Numeric text input only: no wheel increments and no step arrows."""
+    """Standard numeric box: wheel does nothing, typing replaces the value."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        # Commit on focus-out only; intermediate keystrokes must not trigger
+        # log cleanup (e.g. typing 300 would briefly produce 3).
+        self.setKeyboardTracking(False)
 
     def wheelEvent(self, event) -> None:
         event.ignore()
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        # Select everything so typing replaces the value instead of inserting
+        # digits into it (which produced values such as 3030 from 30).
+        self.selectAll()
 
 
 class SettingsPage(QWidget):
