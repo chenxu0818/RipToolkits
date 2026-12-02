@@ -7,6 +7,7 @@ import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from app.i18n import init_i18n
@@ -14,6 +15,55 @@ from app.main_window import MainWindow
 from app.runtime_log import log_runtime, runtime_log_path
 from app.settings import AppSettings, cleanup_old_logs, ensure_log_dirs, resource_dir
 from app.version import APP_VERSION_TAG
+
+SINGLE_INSTANCE_KEY = "RipToolkits-SingleInstance"
+
+
+class SingleInstanceGuard:
+    """Named-pipe guard: keep one instance and activate it on a second launch."""
+
+    def __init__(self, key: str):
+        self._key = key
+        self._server = QLocalServer()
+        self._on_activate = None
+
+    def already_running(self) -> bool:
+        probe = QLocalSocket()
+        probe.connectToServer(self._key)
+        if probe.waitForConnected(300):
+            probe.write(b"activate")
+            probe.flush()
+            probe.waitForBytesWritten(300)
+            probe.disconnectFromServer()
+            probe.deleteLater()
+            return True
+        probe.deleteLater()
+        return False
+
+    def listen(self, on_activate) -> bool:
+        self._on_activate = on_activate
+        if not self._server.listen(self._key):
+            # A crashed process can leave a stale endpoint; remove only after
+            # already_running() confirmed nothing else is listening.
+            QLocalServer.removeServer(self._key)
+            if not self._server.listen(self._key):
+                return False
+        self._server.newConnection.connect(self._on_new_connection)
+        return True
+
+    def _on_new_connection(self) -> None:
+        while self._server.hasPendingConnections():
+            socket = self._server.nextPendingConnection()
+            socket.readyRead.connect(lambda s=socket: self._on_ready(s))
+
+    def _on_ready(self, socket) -> None:
+        socket.readAll()
+        if self._on_activate is not None:
+            self._on_activate()
+
+    def close(self) -> None:
+        self._server.close()
+        QLocalServer.removeServer(self._key)
 
 
 def _install_exception_hook() -> None:
@@ -42,6 +92,11 @@ def main() -> None:
     app.setApplicationName("RipToolkits")
     app.setOrganizationName("RipToolkits")
 
+    guard = SingleInstanceGuard(SINGLE_INSTANCE_KEY)
+    if guard.already_running():
+        log_runtime("app.duplicate", detail="another instance is running")
+        return
+
     settings = AppSettings()
     ensure_log_dirs()
     init_i18n(settings.language)
@@ -64,8 +119,10 @@ def main() -> None:
         log_file=runtime_log_path(),
     )
     app.aboutToQuit.connect(lambda: log_runtime("app.exit", version=APP_VERSION_TAG))
+    app.aboutToQuit.connect(guard.close)
 
     window = MainWindow(settings)
+    guard.listen(window.activate_window)
     window.show()
     app.processEvents()
     sys.exit(app.exec())

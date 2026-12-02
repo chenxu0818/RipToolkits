@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 import urllib.error
 import urllib.request
 
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -24,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from ..i18n import LANGUAGES, i18n, tr
 from ..runtime_log import log_runtime
-from ..settings import cleanup_old_logs
+from ..settings import cleanup_old_logs, resource_dir
 from ..theme import ICONS, palette, svg_icon
 from ..version import (
     APP_VERSION,
@@ -34,6 +36,32 @@ from ..version import (
     BUNDLED_X265_VERSION,
 )
 
+_CA_BUNDLE = resource_dir() / "resources" / "cacert.pem"
+
+
+def _ca_context() -> ssl.SSLContext | None:
+    """Use the bundled public CA list instead of relying on the OS trust store."""
+    if not _CA_BUNDLE.is_file():
+        return None
+    try:
+        return ssl.create_default_context(cafile=str(_CA_BUNDLE))
+    except (OSError, ssl.SSLError):
+        return None
+
+
+def _is_cert_error(exc: BaseException) -> bool:
+    """Recognize TLS verification failures nested in urllib errors."""
+    current = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ssl.SSLCertVerificationError):
+            return True
+        if "CERTIFICATE_VERIFY_FAILED" in str(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
 
 class UpdateChecker(QThread):
     result = Signal(str, str)  # kind -> text
@@ -42,6 +70,19 @@ class UpdateChecker(QThread):
         super().__init__(parent)
         self.repo_url = repo_url
 
+    @staticmethod
+    def _fetch(url: str, context, use_proxy: bool):
+        handlers = []
+        if not use_proxy:
+            # An empty ProxyHandler disables the system proxy (not TLS verification).
+            handlers.append(urllib.request.ProxyHandler({}))
+        if context is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=context))
+        opener = urllib.request.build_opener(*handlers)
+        request = urllib.request.Request(url, headers={"User-Agent": "RipToolkits"})
+        with opener.open(request, timeout=12) as response:
+            return json.loads(response.read().decode("utf-8"))
+
     def run(self) -> None:
         try:
             match = re.search(r"github\.com/([\w.-]+)/([\w.-]+)", self.repo_url or "")
@@ -49,9 +90,20 @@ class UpdateChecker(QThread):
                 raise ValueError("invalid repository URL")
             owner, repo = match.group(1), match.group(2)
             url = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
-            request = urllib.request.Request(url, headers={"User-Agent": "RipToolkits"})
-            with urllib.request.urlopen(request, timeout=12) as response:
-                data = json.loads(response.read().decode("utf-8"))
+            context = _ca_context()
+            try:
+                data = self._fetch(url, context, use_proxy=True)
+            except Exception as exc:
+                if not _is_cert_error(exc):
+                    raise
+                log_runtime("settings.update.retry", mode="no-proxy", detail=str(exc))
+                try:
+                    data = self._fetch(url, context, use_proxy=False)
+                except Exception:
+                    # Keep the TLS guidance even if the retry fails differently
+                    # (e.g. no direct route while a proxy is required).
+                    self.result.emit("cert", tr("settings.updateCertFailed"))
+                    return
             latest = str(data.get("tag_name") or "").strip()
             if not latest:
                 raise ValueError("no release found")
@@ -60,12 +112,26 @@ class UpdateChecker(QThread):
             else:
                 self.result.emit("success", tr("settings.upToDate"))
         except Exception as exc:  # network / API errors must never crash the UI
-            self.result.emit("error", tr("settings.updateFailed", error=str(exc)))
+            if _is_cert_error(exc):
+                self.result.emit("cert", tr("settings.updateCertFailed"))
+            else:
+                self.result.emit("error", tr("settings.updateFailed", error=str(exc)))
 
 
 def _version_tuple(text: str) -> tuple:
     parts = re.findall(r"\d+", text)
     return tuple(int(part) for part in parts[:3]) if parts else (0,)
+
+
+class _NoWheelSpinBox(QSpinBox):
+    """Numeric text input only: no wheel increments and no step arrows."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setButtonSymbols(QAbstractSpinBox.NoButtons)
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
 
 
 class SettingsPage(QWidget):
@@ -182,7 +248,7 @@ class SettingsPage(QWidget):
         logs_layout = QVBoxLayout(logs)
         logs_layout.setContentsMargins(0, 0, 0, 0)
         logs_layout.setSpacing(8)
-        self.retention_spin = QSpinBox()
+        self.retention_spin = _NoWheelSpinBox()
         self.retention_spin.setRange(0, 3650)
         self.retention_spin.setSingleStep(1)
         logs_layout.addWidget(self._field("settings.logRetention", self.retention_spin))
@@ -344,7 +410,10 @@ class SettingsPage(QWidget):
         )
         self.check_btn.setEnabled(True)
         self.update_status.setText(text)
-        self.update_status.setStyleSheet(f"color: {self.colors.get(kind, self.colors['text_dim'])};")
+        color_key = {"error": "danger", "cert": "warning", "warning": "warning", "success": "success"}.get(
+            kind, "text_dim"
+        )
+        self.update_status.setStyleSheet(f"color: {self.colors.get(color_key, self.colors['text_dim'])};")
 
     # ---- i18n / theme ----------------------------------------------------
     def retranslate(self) -> None:

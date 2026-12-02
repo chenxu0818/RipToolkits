@@ -13,7 +13,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[('resources/ffmpeg/ffmpeg.exe', 'resources/ffmpeg'), ('resources/ffmpeg/ffprobe.exe', 'resources/ffmpeg'), ('resources/encoder/x264.exe', 'resources/encoder'), ('resources/encoder/x265.exe', 'resources/encoder'), ('resources/encoder/libx265_main12.dll', 'resources/encoder')],
-    datas=[('app', 'app'), ('resources/app_icon.ico', 'resources'), ('resources/check_mark.png', 'resources'), ('resources/combo_arrow_light.png', 'resources'), ('resources/combo_arrow_dark.png', 'resources')],
+    datas=[('app', 'app'), ('resources/app_icon.ico', 'resources'), ('resources/check_mark.png', 'resources'), ('resources/combo_arrow_light.png', 'resources'), ('resources/combo_arrow_dark.png', 'resources'), ('resources/cacert.pem', 'resources')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

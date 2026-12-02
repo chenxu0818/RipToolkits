@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QStackedWidget,
+    QApplication,
     QVBoxLayout,
     QWidget,
 )
@@ -291,6 +292,14 @@ class MainWindow(QMainWindow):
         if target >= 0:
             self.language_combo.setCurrentIndex(target)
         self.language_combo.blockSignals(False)
+
+    def activate_window(self) -> None:
+        """Bring the existing window to the front on a second launch."""
+        self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        QApplication.alert(self, 0)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.reencode_page.persist_queue()
