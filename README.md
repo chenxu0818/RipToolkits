@@ -1,89 +1,89 @@
 # RipToolkits
 
-[English](README.en.md) · 简体中文
+English · [简体中文](README.zh-CN.md)
 
-视频编码工具箱，基于 Python + PySide6。
+A video encoding toolkit built with Python and PySide6.
 
-## 功能概览
+## Feature Overview
 
-### 视频重编码（已实现）
+### Video Re-encoding (Implemented)
 
-- 输入媒体 / AviSynth / VapourSynth 脚本，解码成 Y4M 管道后由原生 x264 / x265 压制；输入文件可直接拖入窗口。
-  - VapourSynth（`.vpy`）：由系统 PATH 中的 `vspipe` 解码。
-  - AviSynth（`.avs` / `.avsi`）：由内置 FFmpeg 的 `avisynth` demuxer 解码，需系统安装 **64 位 AviSynth+**（32 位 AviSynth 无法配合 64 位 FFmpeg）。
-- **x264 / x265 均可选 8-bit 或 10-bit**（x264 默认 8-bit，x265 默认 10-bit，切换编码器时自动切换到各自默认值）；输出裸流后缀 x264 → `.264`、x265 → `.hevc`。
-- 只输出视频裸流（`.264` / `.hevc`），不保留音轨、字幕与数据流。
-- 码率控制：CRF / 2-Pass（CRF 模式下目标码率置灰，2-Pass 模式下 CRF 值置灰）。
-- Preset（默认 `veryslow`）/ Tuning / Profile、自定义编码参数（原生 `--key value` 写法）、额外解码输入参数。
-- 可按当前参数新增 / 重命名 / 删除模板，模板保存在 EXE 同目录的 `template/templates.json`。
-- 重编码页直接展示任务队列与任务详情；点队列标题栏中的「新建压制任务」按钮才打开新建任务窗口，窗口布局与原来的新建任务界面一致。
-- 任务队列（关闭软件后自动保存到 `queue.json`，下次启动恢复）、实时进度 / 速度 / 耗时、命令行与日志、启动 / 暂停 / 继续 / 终止。
+- Accepts media files, AviSynth scripts, and VapourSynth scripts. Sources are decoded into a Y4M pipe and then encoded by native x264 / x265; input files can also be dragged into the window.
+  - VapourSynth (`.vpy`): decoded by `vspipe` from the system PATH.
+  - AviSynth (`.avs` / `.avsi`): decoded by the built-in FFmpeg `avisynth` demuxer. A system-wide **64-bit AviSynth+** installation is required (32-bit AviSynth cannot be used with 64-bit FFmpeg).
+- **Both x264 and x265 support 8-bit and 10-bit** (x264 defaults to 8-bit and x265 to 10-bit; switching encoders automatically applies the respective default). Output extensions: x264 → `.264`, x265 → `.hevc`.
+- Only video elementary streams are written (`.264` / `.hevc`); audio, subtitle, and data streams are not kept.
+- Rate control: CRF / 2-Pass (the bitrate field is disabled in CRF mode; the CRF field is disabled in 2-Pass mode).
+- Preset (default `veryslow`) / Tuning / Profile, custom encoder parameters (native `--key value` syntax), and extra decoder input parameters.
+- Templates can be added, renamed, and deleted from the current settings, and are stored in `template/templates.json` next to the executable.
+- The re-encoding page shows the task queue and task details directly. Click **New Encode Task** in the queue header to open the task dialog, which uses the same layout as the former inline form.
+- The task queue is saved to `queue.json` on exit and restored on the next launch. It also provides live progress / speed / elapsed time, the command line and log, and start / pause / resume / stop controls.
 
-### 其他功能
+### Other Features
 
-- **视频 Demux / 视频 Remux**：界面占位，规划中（暂未实现）。
-- **设置**：界面语言（English / 简体中文 / 繁體中文）、深浅主题、默认输出目录、日志有效期（默认 30 天，0 表示不清理）、GitHub Releases 更新检查。更新检查只提示是否有新版本，不会自动下载或安装；如需升级请到 Release 页面手动下载。检查时使用内置 CA 根证书，证书验证失败会绕过系统代理重试一次并给出排查提示。同时只允许运行一个实例，再次双击 EXE 会激活已打开的窗口。
-- 深色 / 浅色两套现代化科技风主题，可实时切换（默认浅色）。
-- 内置 FFmpeg / FFprobe **9.1**（gyan.dev essentials build，仅用于解码）、**x264 r3222**（8/10-bit）与 **x265 4.3+171**（8/10-bit，MSVC VS2026 PGO 构建）原生编码器，无需额外安装；版本号显示在「设置 → 关于」。
+- **Video Demux / Video Remux**: placeholder pages, planned but not yet implemented.
+- **Settings**: UI language (English / Simplified Chinese / Traditional Chinese), light and dark themes, default output directory, log retention (30 days by default, allowed range 1-365 days), and GitHub Releases update checks. The update check only reports whether a newer version exists; it never downloads or installs anything, so upgrade manually from the Releases page. It uses the bundled CA root certificates, retries once without the system proxy if certificate verification fails, and shows troubleshooting guidance. Only one instance can run at a time; launching the EXE again activates the existing window.
+- Two modern tech-style themes, light and dark, switchable at runtime (light by default).
+- Bundled FFmpeg / FFprobe **9.1** (gyan.dev essentials build, decode only), **x264 r3222** (8/10-bit), and **x265 4.3+171** (8/10-bit, MSVC VS2026 PGO build) native encoders; no extra installation is needed. Version numbers are shown in **Settings → About**.
 
-## 编码链路
+## Encoding Pipeline
 
-压制采用「解码为 Y4M 管道 → 原生编码器压制」两段式，只输出裸流。
+Encoding is a two-stage pipeline: **decode to a Y4M pipe → encode with the native encoder**. Only elementary streams are written.
 
-### 1. 解码
+### 1. Decode
 
-- 普通媒体文件：8-bit 用 `ffmpeg -i 输入 -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p -`，10-bit 用 `ffmpeg -i 输入 -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p10le -`（需加 `-strict -1`）；编码器通过 `--output-depth 8` 或 `--output-depth 10` 匹配。
-- VapourSynth 脚本（`.vpy`）：`vspipe -c y4m 脚本.vpy -`，由 VapourSynth 计算脚本结果并输出 Y4M（脚本自身的位深由编码器 `--output-depth` 转换到所选的 8/10-bit）；需要在 PATH 中安装 VapourSynth 的 `vspipe`。
-- AviSynth 脚本（`.avs` / `.avsi`）：8-bit 用 `ffmpeg -f avisynth -i 脚本.avs -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p -`，10-bit 用 `ffmpeg -f avisynth -i 脚本.avs -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p10le -`；`-f avisynth` 显式指定 demuxer，否则 FFmpeg 无法识别脚本文本；需要系统安装 64 位 AviSynth+。
+- Regular media files: use `ffmpeg -i input -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p -` for 8-bit, or `ffmpeg -i input -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p10le -` for 10-bit (with `-strict -1`). The encoder matches this with `--output-depth 8` or `--output-depth 10`.
+- VapourSynth scripts (`.vpy`): `vspipe -c y4m script.vpy -`. VapourSynth computes the script result and outputs Y4M; the script's own bit depth is converted to the selected 8/10-bit by the encoder's `--output-depth`. Requires `vspipe` from VapourSynth to be available on PATH.
+- AviSynth scripts (`.avs` / `.avsi`): use `ffmpeg -f avisynth -i script.avs -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p -` for 8-bit, or `ffmpeg -f avisynth -i script.avs -map 0:v:0 -f yuv4mpegpipe -pix_fmt yuv420p10le -` for 10-bit. `-f avisynth` explicitly selects the demuxer; otherwise FFmpeg cannot recognize the script text. Requires a system-wide 64-bit AviSynth+ installation.
 
-### 2. 压制
+### 2. Encode
 
-原生 `x264` / `x265` 从 stdin 读取 Y4M 管道，输出 H.264 / HEVC 裸流。
+Native `x264` / `x265` reads the Y4M pipe from stdin and writes H.264 / HEVC elementary streams.
 
-- CRF：`--crf <值>`；2-Pass：`--pass 1/2 --bitrate <码率> --stats <统计文件>`。
-- 保留完整原生日志，例如 `x264 [info]: consecutive B-frames: ...`、`x265 [info]: Main 10 profile ...` 等编码器统计行。
-- 2-Pass 的第一遍始终只分析视频。
+- CRF: `--crf <value>`; 2-Pass: `--pass 1/2 --bitrate <bitrate> --stats <stats file>`.
+- Full native logs are preserved, for example `x264 [info]: consecutive B-frames: ...` and `x265 [info]: Main 10 profile ...`.
+- The first pass of 2-Pass always analyzes video only.
 
-> 关于位深：内置 x264 r3222 与 x265 4.3+171 均支持 8-bit / 10-bit 编码，界面提供位深下拉框（x264 默认 8-bit、x265 默认 10-bit）；profile 选项由「编码器 + 位深」共同决定：x264 8-bit 可选 Baseline / Main / High（默认 High），x264 10-bit 仅 High 10，x265 8-bit 仅 Main，x265 10-bit 仅 Main 10。
+> Bit depth: the bundled x264 r3222 and x265 4.3+171 both support 8-bit and 10-bit encoding. The UI exposes a bit-depth selector (x264 defaults to 8-bit, x265 to 10-bit). Profiles are determined jointly by the encoder and bit depth: x264 8-bit offers Baseline / Main / High (High by default), x264 10-bit only High 10, x265 8-bit only Main, and x265 10-bit only Main 10.
 
-## 任务列表：进度、速度、耗时与预计剩余
+## Task List: Progress, Speed, Elapsed Time, and Remaining
 
-任务列表中的「进度」和「速度」含义不同：
+Progress and speed have different meanings in the task list:
 
-- **进度**：任务完成了多少。x264 直接解析原生输出的百分比；x265 按「已编码帧数 ÷ 预估总帧数 × 100%」计算（预估总帧数由 FFprobe 读取的源时长 × 帧率得到）。2-Pass 会把两遍合并显示：第一遍占 0–50%，第二遍占 50–100%。任务完成后显示 100%；若读不到源视频信息，编码过程中会显示 0%，但仍可正常完成编码，结束时跳到 100%。
-- **速度**：编码有多快。运行中取自原生编码器的 `fps` 倍率，例如 `45.6 fps` 表示每秒编码 45.6 帧；任务完成后改为显示编码器总结行给出的整个压制过程平均 fps（例如 `6.82 fps`）。暂停或终止时显示为 `-`。
-- **耗时**：任务实际花费的墙钟时间，每秒刷新，暂停时长不计入；中文格式为 `x时 x分 x秒`，英文格式为 `xh xm xs`，单位之间加空格，为 0 的高位单位省略。
-- **预计剩余**：按当前进度推算的剩余时间。每 5 秒采样一次进度并计算速率，用指数移动平均平滑后估算，时间格式与「耗时」一致（中文 `x时 x分 x秒`，英文 `xh xm xs`，切换语言时立即刷新）；前一个采样周期（尚无速率基准）、暂停、完成或终止时显示为 `-`。计算仅在内存中进行，不写入日志。
+- **Progress**: how much of the task is done. x264 parses the percentage directly from its native output. x265 calculates it as `encoded frames ÷ estimated total frames × 100%` (the estimated total comes from the source duration × frame rate read by FFprobe). For 2-Pass, both passes are merged: pass 1 accounts for 0–50% and pass 2 for 50–100%. A completed task shows 100%; if source information cannot be read, progress stays at 0% during encoding but the job still finishes and jumps to 100% at the end.
+- **Speed**: how fast encoding runs. While running, it comes from the native encoder's `fps` multiplier; for example, `45.6 fps` means 45.6 frames per second. Once a task finishes, it shows the average fps of the whole encode taken from the encoder's final summary line (for example `6.82 fps`). It shows `-` when paused or stopped.
+- **Elapsed time**: the wall-clock time spent on the task, refreshed once per second. Paused time is excluded. The format is `xh xm xs` (English) or `x时 x分 x秒` (Chinese), with spaces between units and zero-leading units omitted.
+- **Remaining**: estimated time left, derived from current progress. Progress is sampled every 5 seconds and the rate is smoothed with an exponential moving average. The format matches Elapsed time (`xh xm xs` in English, `x时 x分 x秒` in Chinese), and refreshes immediately when the interface language changes. It shows `-` during the first sampling window (no rate baseline yet), and when paused, finished, or stopped. The calculation stays in memory and is never written to the log.
 
-简单说：**进度 = 完成多少，速度 = 有多快，预计剩余 = 大约还要多久**。
+In short: **progress = how much is done, speed = how fast it runs, remaining = roughly how long is left**.
 
-## 输出与文件位置
+## Output and File Locations
 
-- 默认输出名格式为 `<原名>_<x264或x265>_<8bit或10bit>_<YYYYMMDDHHMMSS>.<扩展名>`，切换编码器或位深时自动生成的路径同步更新（x264 → `.264`，x265 → `.hevc`）。
-- 默认输出目录为 EXE 同目录的 `output` 文件夹。
-- 模板文件位于 EXE 同目录的 `template` 文件夹，不需管理员权限即可写入。
-- 编码日志位于 EXE 同目录的 `log` 文件夹，按功能分为 `reencode`、`remux`、`demux` 三个子目录；每个重编码任务一个 UTF-8 日志文件，包含任务开始 / 结束时间、总耗时、每遍开始 / 结束时间与耗时、命令行与结束状态。日志保留原生 x264/x265 的完整统计输出，耗时使用 `h/m/s` 英文单位，模块之间保留一个空行、模块内不留空行。任务详情的「日志」页显示同样的内容。
-- 软件运行日志按日期写在 EXE 同目录的 `log/app-YYYY-MM-DD.log`，记录启动 / 退出、设置变更、模板操作、任务状态与异常；超过 1 MiB 会轮转为 `app-YYYY-MM-DD-<时间戳>.archive.log`，最多保留 5 份归档。
-- 「设置 → 日志 → 日志有效期」默认 30 天：启动时和修改该设置时，会自动删除 `log` 下修改时间超过有效期的 `*.log` 文件；设为 0 表示不清理。
+- Default output names follow `<original>_<x264 or x265>_<8bit or 10bit>_<YYYYMMDDHHMMSS>.<ext>`. Auto-generated paths update when the encoder or bit depth changes (x264 → `.264`, x265 → `.hevc`).
+- The default output directory is the `output` folder next to the executable.
+- Templates are stored in the `template` folder next to the executable and do not require administrator rights to write.
+- Encode logs are written to the `log` folder next to the executable, split into `reencode`, `remux`, and `demux` subdirectories. Each re-encoding job has one UTF-8 log file containing the job start / end time, total elapsed time, per-pass start / end time and duration, the command line, and the final status. Logs keep the full native x264/x265 statistics, use English `h/m/s` units for durations, and leave one blank line between modules but none inside a module. The same content is shown on the task details **Log** tab.
+- Runtime logs are written by date to `log/app-YYYY-MM-DD.log` next to the executable, recording startup / shutdown, setting changes, template operations, task state, and exceptions. Files larger than 1 MiB are rotated to `app-YYYY-MM-DD-<timestamp>.archive.log`, with at most five archives kept.
+- **Settings → Log → Log retention** defaults to 30 days (allowed range: 1-365 days): on startup and whenever the setting changes, `*.log` files under `log` older than the retention period (by modification time) are removed.
 
-## 运行
+## Run
 
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
 
-源码运行时会优先使用 `resources/ffmpeg/`（ffmpeg、ffprobe）与 `resources/encoder/`（x264、x265）下的内置工具；若目录中没有，则使用 PATH 中的同名命令。
+When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe) and `resources/encoder/` (x264, x265) are preferred; if they are missing, same-named commands on PATH are used instead.
 
-> 仓库未收录 `ffmpeg.exe` / `ffprobe.exe`：单个文件约 110 MB，超过 GitHub 单文件 100 MB 上限。若要从源码构建，请自行下载 [gyan.dev FFmpeg 9.1 essentials](https://www.gyan.dev/ffmpeg/builds/)（GPLv3），解压后将两个 exe 放入 `resources/ffmpeg/`；发布的单文件 EXE 已内置这两个工具，无需额外操作。
+> `ffmpeg.exe` / `ffprobe.exe` are not included in this repository: each is about 110 MB, exceeding GitHub's 100 MB per-file limit. To build from source, download the [gyan.dev FFmpeg 9.1 essentials build](https://www.gyan.dev/ffmpeg/builds/) (GPLv3) and place both executables in `resources/ffmpeg/`. The released single-file EXE already bundles them.
 
-## 构建（Windows 单文件版）
+## Build (Windows Single-File)
 
-产物为 `dist/RipToolkits-v1.0.4-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
+The output is `dist/RipToolkits-v1.0.5-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.0.4-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.0.5-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^
@@ -97,13 +97,13 @@ python -m PyInstaller --clean --noconfirm --onefile --windowed ^
   --add-binary "resources/encoder/libx265_main12.dll;resources/encoder" main.py
 ```
 
-## 许可与补充说明
+## License and Notes
 
-本项目采用 **GPLv3** 许可，详见仓库根目录的 `LICENSE` 文件。
+This project is licensed under the **GPLv3**. See the `LICENSE` file in the repository root.
 
-> 内置 FFmpeg 9.1 essentials build 采用 GPLv3 许可；x264（GPLv2+）与 x265（GPLv2+）同样为 GPL 许可，随 EXE 分发时请遵守相应许可证要求。
+> The bundled FFmpeg 9.1 essentials build uses the GPLv3 license; x264 (GPLv2+) and x265 (GPLv2+) are also GPL-licensed. Please comply with the corresponding license terms when distributing the executable.
 
-- 默认输出只含视频（无音轨、字幕、数据流），且为裸流（`.264` / `.hevc`）。2-Pass 的第一遍始终只分析视频。
-- 「自定义编码参数」使用 x264 / x265 原生命令行写法（`--key value`），也接受 `key=value` 与冒号分隔的字典写法；程序会自动转换并保留值中自带的冒号，例如 `--psy-rd 0.8:0.0`。
-- 任务按顺序执行；暂停 / 继续基于进程挂起实现，终止会结束当前解码与编码进程，已写入的部分输出文件不会被自动删除。
-- 2-Pass 会先执行一遍静音分析，再执行正式编码；两遍的进度合并显示为 0–100%（详见「任务列表：进度、速度与耗时」）。
+- Default output contains video only (no audio, subtitle, or data streams) and is an elementary stream (`.264` / `.hevc`). The first pass of 2-Pass always analyzes video only.
+- **Custom encoder parameters** use native x264 / x265 command-line syntax (`--key value`). `key=value` and colon-separated dictionary syntax are also accepted; the program converts them automatically and preserves colons inside values, for example `--psy-rd 0.8:0.0`.
+- Jobs run sequentially. Pause / resume is implemented by suspending processes. Stop terminates the current decoder and encoder processes; partially written output files are not deleted automatically.
+- A 2-Pass job first runs a silent analysis pass and then the real encode; the two passes are merged into a single 0–100% progress display (see **Task List: Progress, Speed, and Elapsed Time**).

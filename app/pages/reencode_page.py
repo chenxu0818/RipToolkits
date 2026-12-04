@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -28,7 +27,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSpinBox,
     QStackedWidget,
     QStyle,
     QStyleOptionViewItem,
@@ -64,6 +62,7 @@ from ..runtime_log import log_runtime
 from ..settings import load_queue as load_queue_data
 from ..settings import save_queue as save_queue_data
 from ..theme import ICONS, build_stylesheet, palette, svg_icon
+from ..widgets import NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSpinBox
 
 
 class ProgressDelegate(QStyledItemDelegate):
@@ -225,7 +224,7 @@ class ReencodePage(QWidget):
         return frame
 
     def _combo(self, key: str, values: list, current=None) -> QComboBox:
-        combo = QComboBox()
+        combo = NoWheelComboBox()
         combo.setProperty("valuesKey", key)
         self._fill_combo(combo, values, current)
         return combo
@@ -322,7 +321,7 @@ class ReencodePage(QWidget):
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(6)
-        self.template_combo = QComboBox()
+        self.template_combo = NoWheelComboBox()
         self.template_combo.setObjectName("formInput")
         self.template_combo.currentIndexChanged.connect(lambda *_: self._apply_selected_template())
         actions.addWidget(self.template_combo, 1)
@@ -368,12 +367,12 @@ class ReencodePage(QWidget):
         rate_grid.setHorizontalSpacing(6)
         rate_grid.setVerticalSpacing(6)
         self.mode_combo = self._combo("mode", MODES, DEFAULT_OPTIONS["mode"])
-        self.crf_spin = QDoubleSpinBox()
+        self.crf_spin = NoWheelDoubleSpinBox()
         self.crf_spin.setRange(0.0, 51.0)
         self.crf_spin.setSingleStep(0.1)
         self.crf_spin.setDecimals(1)
         self.crf_spin.setValue(18.0)
-        self.bitrate_spin = QSpinBox()
+        self.bitrate_spin = NoWheelSpinBox()
         self.bitrate_spin.setRange(1, 100000)
         self.bitrate_spin.setValue(DEFAULT_OPTIONS["bitrate"])
         self.rate_stack = QStackedWidget()
@@ -435,17 +434,17 @@ class ReencodePage(QWidget):
         self.add_btn.setObjectName("primary")
         self.add_btn.setIcon(svg_icon(ICONS["plus"], self.colors["accent_text"], 16))
         self.add_btn.clicked.connect(self._add_job)
-        self.clear_btn = QPushButton(tr("common.clear"))
-        self.clear_btn.setObjectName("formButton")
-        self.clear_btn.clicked.connect(self._clear_form)
+        self.close_btn = QPushButton(tr("common.close"))
+        self.close_btn.setObjectName("formButton")
+        self.close_btn.clicked.connect(self.form_dialog.reject)
         self.add_btn.setFixedWidth(112)
-        self.clear_btn.setFixedWidth(72)
+        self.close_btn.setFixedWidth(72)
         actions.setColumnStretch(0, 1)
         actions.setColumnStretch(1, 0)
         actions.setColumnStretch(2, 1)
         actions.addWidget(self.immediate_check, 0, 0, Qt.AlignLeft)
         actions.addWidget(self.add_btn, 0, 1, Qt.AlignHCenter)
-        actions.addWidget(self.clear_btn, 0, 2, Qt.AlignRight)
+        actions.addWidget(self.close_btn, 0, 2, Qt.AlignRight)
         form.addLayout(actions)
         form.addStretch(1)
 
@@ -879,18 +878,8 @@ class ReencodePage(QWidget):
             self.form_dialog.accept()
 
     def _open_new_task(self) -> None:
-        self._clear_form()
         self.form_dialog.setWindowTitle(tr("reencode.newTask"))
         self.form_dialog.exec()
-
-    def _clear_form(self) -> None:
-        self.input_edit.clear()
-        self.output_edit.clear()
-        self.custom_edit.clear()
-        self.avs_edit.clear()
-        self._output_auto_generated = True
-        self._apply_options(dict(DEFAULT_OPTIONS))
-        self._set_status("", "info")
 
     def _set_status(self, text: str, kind: str, key: str | None = None) -> None:
         self._status_key = key
@@ -1200,7 +1189,7 @@ class ReencodePage(QWidget):
         self.rename_template_btn.setText(tr("common.rename"))
         self.delete_template_btn.setText(tr("common.delete"))
         self.add_btn.setText(tr("common.add"))
-        self.clear_btn.setText(tr("common.clear"))
+        self.close_btn.setText(tr("common.close"))
         self.new_task_btn.setText(tr("reencode.newTask"))
         self.form_dialog.setWindowTitle(tr("reencode.newTask"))
         for button, key in self._tool_buttons:

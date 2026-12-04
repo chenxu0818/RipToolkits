@@ -10,7 +10,6 @@ import urllib.request
 
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -18,15 +17,20 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from ..i18n import LANGUAGES, i18n, tr
 from ..runtime_log import log_runtime
-from ..settings import cleanup_old_logs, resource_dir
+from ..settings import (
+    MAX_LOG_RETENTION_DAYS,
+    MIN_LOG_RETENTION_DAYS,
+    cleanup_old_logs,
+    resource_dir,
+)
 from ..theme import ICONS, palette, svg_icon
+from ..widgets import NoWheelComboBox, NoWheelSpinBox
 from ..version import (
     APP_VERSION,
     APP_VERSION_TAG,
@@ -122,17 +126,14 @@ def _version_tuple(text: str) -> tuple:
     return tuple(int(part) for part in parts[:3]) if parts else (0,)
 
 
-class _NoWheelSpinBox(QSpinBox):
-    """Standard numeric box: wheel does nothing, typing replaces the value."""
+class _NoWheelSpinBox(NoWheelSpinBox):
+    """Retention box: wheel disabled by the base class, typing replaces value."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         # Commit on focus-out only; intermediate keystrokes must not trigger
         # log cleanup (e.g. typing 300 would briefly produce 3).
         self.setKeyboardTracking(False)
-
-    def wheelEvent(self, event) -> None:
-        event.ignore()
 
     def focusInEvent(self, event) -> None:
         super().focusInEvent(event)
@@ -212,11 +213,11 @@ class SettingsPage(QWidget):
         general_layout = QVBoxLayout(general)
         general_layout.setContentsMargins(0, 0, 0, 0)
         general_layout.setSpacing(12)
-        self.language_combo = QComboBox()
+        self.language_combo = NoWheelComboBox()
         for code, name in LANGUAGES:
             self.language_combo.addItem(name, code)
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
-        self.theme_combo = QComboBox()
+        self.theme_combo = NoWheelComboBox()
         self.theme_combo.addItem(tr("header.theme.light"), "light")
         self.theme_combo.addItem(tr("header.theme.dark"), "dark")
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
@@ -256,7 +257,7 @@ class SettingsPage(QWidget):
         logs_layout.setContentsMargins(0, 0, 0, 0)
         logs_layout.setSpacing(8)
         self.retention_spin = _NoWheelSpinBox()
-        self.retention_spin.setRange(0, 3650)
+        self.retention_spin.setRange(MIN_LOG_RETENTION_DAYS, MAX_LOG_RETENTION_DAYS)
         self.retention_spin.setSingleStep(1)
         logs_layout.addWidget(self._field("settings.logRetention", self.retention_spin))
         retention_hint = QLabel(tr("settings.logRetentionHint"))

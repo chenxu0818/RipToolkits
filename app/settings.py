@@ -28,24 +28,23 @@ def resource_dir() -> Path:
 
 LOG_CATEGORIES = ("reencode", "remux", "demux")
 DEFAULT_LOG_RETENTION_DAYS = 30
-MAX_LOG_RETENTION_DAYS = 3650
+MIN_LOG_RETENTION_DAYS = 1
+MAX_LOG_RETENTION_DAYS = 365
 QUEUE_FILE_NAME = "queue.json"
 
 
 def log_retention_days(value) -> int:
-    """Normalize a retention value; 0 means never clean up."""
+    """Normalize a retention value to the allowed 1-365 day range."""
     try:
         days = int(value)
     except (TypeError, ValueError):
         return DEFAULT_LOG_RETENTION_DAYS
-    return max(0, min(MAX_LOG_RETENTION_DAYS, days))
+    return max(MIN_LOG_RETENTION_DAYS, min(MAX_LOG_RETENTION_DAYS, days))
 
 
 def cleanup_old_logs(days) -> int:
     """Delete ``*.log`` files under log/ older than ``days``; return removed count."""
     retention = log_retention_days(days)
-    if retention <= 0:
-        return 0
     root = app_dir() / "log"
     if not root.is_dir():
         return 0

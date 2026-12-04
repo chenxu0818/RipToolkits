@@ -6,7 +6,6 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -27,6 +26,7 @@ from .runtime_log import log_runtime
 from .settings import resource_dir
 from .theme import ICONS, build_stylesheet, palette, svg_icon
 from .version import APP_VERSION_TAG
+from .widgets import NoWheelComboBox
 
 
 class MainWindow(QMainWindow):
@@ -166,7 +166,7 @@ class MainWindow(QMainWindow):
         language_icon = QLabel()
         language_icon.setPixmap(svg_icon(ICONS["globe"], palette(self.settings.theme)["text_dim"], 17).pixmap(QSize(17, 17)))
         layout.addWidget(language_icon)
-        self.language_combo = QComboBox()
+        self.language_combo = NoWheelComboBox()
         self.language_combo.setFixedWidth(96)
         for code, name in LANGUAGES:
             self.language_combo.addItem(name, code)
