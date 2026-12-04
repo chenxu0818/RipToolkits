@@ -26,11 +26,24 @@ def resource_dir() -> Path:
     return Path(base) if base else app_dir()
 
 
+# PATH CONVENTION (project-wide): every path shown in the UI, stored in a job
+# or queue, written to a log, or passed to a tool MUST be normalised through
+# ``normalise_path``. QUrl.toLocalFile() yields forward slashes while
+# QFileDialog / pathlib yield backslashes on Windows; this single function
+# makes both forms identical. All future features must follow this rule.
+def normalise_path(path: str) -> str:
+    """Return the canonical local path form (native separators, no '..')."""
+    if not path:
+        return ""
+    return os.path.normpath(str(path))
+
+
 LOG_CATEGORIES = ("reencode", "remux", "demux")
 DEFAULT_LOG_RETENTION_DAYS = 30
 MIN_LOG_RETENTION_DAYS = 1
 MAX_LOG_RETENTION_DAYS = 365
 QUEUE_FILE_NAME = "queue.json"
+DEMUX_QUEUE_FILE_NAME = "demux_queue.json"
 
 
 def log_retention_days(value) -> int:
@@ -76,6 +89,11 @@ def ensure_log_dirs() -> None:
 def queue_file() -> Path:
     """Task queue file next to the EXE (or project root in source mode)."""
     return app_dir() / QUEUE_FILE_NAME
+
+
+def demux_queue_file() -> Path:
+    """Demux task queue file next to the EXE (or project root in source mode)."""
+    return app_dir() / DEMUX_QUEUE_FILE_NAME
 
 
 def load_queue() -> list[dict]:

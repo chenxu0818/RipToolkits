@@ -60,6 +60,7 @@ from ..core.encoder import (
 from ..i18n import i18n, tr
 from ..runtime_log import log_runtime
 from ..settings import load_queue as load_queue_data
+from ..settings import normalise_path  # PATH CONVENTION: normalise every path here.
 from ..settings import save_queue as save_queue_data
 from ..theme import ICONS, build_stylesheet, palette, svg_icon
 from ..widgets import NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSpinBox
@@ -139,7 +140,7 @@ class FileDropLineEdit(QLineEdit):
     def dropEvent(self, event) -> None:
         urls = event.mimeData().urls()
         if urls and urls[0].isLocalFile():
-            path = urls[0].toLocalFile()
+            path = normalise_path(urls[0].toLocalFile())
             if path:
                 self.setText(path)
                 self.fileDropped.emit(path)
@@ -669,7 +670,7 @@ class ReencodePage(QWidget):
     def dropEvent(self, event) -> None:
         urls = event.mimeData().urls()
         if urls and urls[0].isLocalFile():
-            path = urls[0].toLocalFile()
+            path = normalise_path(urls[0].toLocalFile())
             if path:
                 self._on_input_dropped(path)
                 event.acceptProposedAction()
@@ -757,6 +758,7 @@ class ReencodePage(QWidget):
         )
         if not path:
             return
+        path = normalise_path(path)
         self.input_edit.setText(path)
         self.settings.last_input_dir = str(Path(path).parent)
         self.settings.sync()
@@ -771,6 +773,7 @@ class ReencodePage(QWidget):
         )
         if not path:
             return
+        path = normalise_path(path)
         self.output_edit.setText(path)
         self.settings.last_output_dir = str(Path(path).parent)
         self.settings.sync()

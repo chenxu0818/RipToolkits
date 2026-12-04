@@ -19,9 +19,17 @@ A video encoding toolkit built with Python and PySide6.
 - The re-encoding page shows the task queue and task details directly. Click **New Encode Task** in the queue header to open the task dialog, which uses the same layout as the former inline form.
 - The task queue is saved to `queue.json` on exit and restored on the next launch. It also provides live progress / speed / elapsed time, the command line and log, and start / pause / resume / stop controls.
 
+### Video Demux (Implemented)
+
+- Extracts selected video, audio, and subtitle streams into separate elementary stream files without re-encoding. Stream copy keeps the original data intact.
+- Accepts regular media containers (MKV, MP4, MOV, TS, M2TS, AVI), Blu-ray playlist files (`.mpls`), `index.bdmv`, and complete disc folders containing `BDMV` and `CERTIFICATE`. Disc sources are scanned for playlists, sorted by clip size so the main feature is selected first, and the referenced M2TS clips are used as the input.
+- The new-task dialog probes the source and lists every stream with its type, PID, description, and forced flag. For disc sources a playlist dropdown shows each detected MPLS with duration and size, so you can switch between the main feature, episodes, and extras. Select the streams to extract; output extensions follow the codec (`.264` / `.hevc` / `.aac` / `.ac3` / `.thd` / `.dts` / `.sup` / `.srt` and more).
+- Detected chapters appear as a chapter row at the end of the track list; tick its "Use" cell to export them as an OGM-compatible text file. Options: keep only forced subtitles, and split the embedded AC-3 core from TrueHD. Forced subtitles are the tracks flagged as forced by the source; the option filters the selected subtitles to those, leaving video and audio untouched.
+- The page mirrors the re-encode layout: a queue table with live progress / elapsed time, a details panel with command and log, and start / pause / resume / stop controls. Files, playlist files, `index.bdmv`, and disc folders can be dragged into the input field, or picked with the file and folder buttons. The queue is saved to `demux_queue.json` next to the executable.
+
 ### Other Features
 
-- **Video Demux / Video Remux**: placeholder pages, planned but not yet implemented.
+- **Video Remux**: placeholder page, planned but not yet implemented.
 - **Settings**: UI language (English / Simplified Chinese / Traditional Chinese), light and dark themes, default output directory, log retention (30 days by default, allowed range 1-365 days), and GitHub Releases update checks. The update check only reports whether a newer version exists; it never downloads or installs anything, so upgrade manually from the Releases page. It uses the bundled CA root certificates, retries once without the system proxy if certificate verification fails, and shows troubleshooting guidance. Only one instance can run at a time; launching the EXE again activates the existing window.
 - Two modern tech-style themes, light and dark, switchable at runtime (light by default).
 - Bundled FFmpeg / FFprobe **9.1** (gyan.dev essentials build, decode only), **x264 r3222** (8/10-bit), and **x265 4.3+171** (8/10-bit, MSVC VS2026 PGO build) native encoders; no extra installation is needed. Version numbers are shown in **Settings → About**.
@@ -62,7 +70,7 @@ In short: **progress = how much is done, speed = how fast it runs, remaining = r
 - Default output names follow `<original>_<x264 or x265>_<8bit or 10bit>_<YYYYMMDDHHMMSS>.<ext>`. Auto-generated paths update when the encoder or bit depth changes (x264 → `.264`, x265 → `.hevc`).
 - The default output directory is the `output` folder next to the executable.
 - Templates are stored in the `template` folder next to the executable and do not require administrator rights to write.
-- Encode logs are written to the `log` folder next to the executable, split into `reencode`, `remux`, and `demux` subdirectories. Each re-encoding job has one UTF-8 log file containing the job start / end time, total elapsed time, per-pass start / end time and duration, the command line, and the final status. Logs keep the full native x264/x265 statistics, use English `h/m/s` units for durations, and leave one blank line between modules but none inside a module. The same content is shown on the task details **Log** tab.
+- Encode and demux logs are written to the `log` folder next to the executable, split into `reencode`, `remux`, and `demux` subdirectories. Each job has one UTF-8 log file containing the job start / end time, total elapsed time, the command line(s), and the final status. Re-encode logs keep the full native x264/x265 statistics; demux logs list each copied stream and the chapters file. Durations use English `h/m/s` units, with one blank line between modules but none inside a module. The same content is shown on the task details **Log** tab.
 - Runtime logs are written by date to `log/app-YYYY-MM-DD.log` next to the executable, recording startup / shutdown, setting changes, template operations, task state, and exceptions. Files larger than 1 MiB are rotated to `app-YYYY-MM-DD-<timestamp>.archive.log`, with at most five archives kept.
 - **Settings → Log → Log retention** defaults to 30 days (allowed range: 1-365 days): on startup and whenever the setting changes, `*.log` files under `log` older than the retention period (by modification time) are removed.
 
@@ -79,11 +87,11 @@ When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe)
 
 ## Build (Windows Single-File)
 
-The output is `dist/RipToolkits-v1.0.5-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
+The output is `dist/RipToolkits-v1.1.0-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.0.5-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.1.0-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^

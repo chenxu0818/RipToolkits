@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from .core.runner import JobRunner
 from .i18n import LANGUAGES, i18n, tr
+from .pages.demux_page import DemuxPage
 from .pages.placeholder_page import PlaceholderPage
 from .pages.reencode_page import ReencodePage
 from .pages.settings_page import SettingsPage
@@ -182,8 +183,10 @@ class MainWindow(QMainWindow):
     def _build_pages(self) -> None:
         self.reencode_page = ReencodePage(self.settings, self.runner, self.settings.theme, self)
         self.stack.addWidget(self.reencode_page)
+        self.demux_page = DemuxPage(self.settings, self.settings.theme, self)
+        self.stack.addWidget(self.demux_page)
         self.placeholder_pages = {}
-        for page in ["demux", "remux"]:
+        for page in ["remux"]:
             widget = PlaceholderPage(page, self.settings.theme, self)
             self.placeholder_pages[page] = widget
             self.stack.addWidget(widget)
@@ -196,6 +199,7 @@ class MainWindow(QMainWindow):
         i18n().languageChanged.connect(self.retranslate)
         self.settings_page.themeChanged.connect(self.apply_theme)
         self.reencode_page.messageChanged.connect(self._set_status)
+        self.demux_page.messageChanged.connect(self._set_status)
         self.runner.jobChanged.connect(self._on_job_changed)
 
     def _navigate(self, index: int) -> None:
@@ -268,6 +272,7 @@ class MainWindow(QMainWindow):
         for page in self.placeholder_pages.values():
             page.apply_theme(theme)
         self.reencode_page.apply_theme(theme)
+        self.demux_page.apply_theme(theme)
         self.settings_page.apply_theme(theme)
         self._set_status(self.status_text.text(), "info")
 
@@ -284,6 +289,7 @@ class MainWindow(QMainWindow):
         index = self.stack.currentIndex()
         self._navigate(index)
         self.reencode_page.retranslate()
+        self.demux_page.retranslate()
         for page in self.placeholder_pages.values():
             page.retranslate()
         self.settings_page.retranslate()
@@ -303,5 +309,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.reencode_page.persist_queue()
+        self.demux_page.persist_queue()
         self.settings.sync()
         super().closeEvent(event)
