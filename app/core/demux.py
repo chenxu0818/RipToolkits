@@ -190,18 +190,24 @@ class DemuxJob:
     started_at: float = 0.0
     finished_at: float = 0.0
     paused_seconds: float = 0.0
+    paused_at: float = 0.0  # wall-clock moment the current pause began
 
     @property
     def elapsed_seconds(self) -> float:
         if self.started_at <= 0:
             return self.elapsed
-        end = self.finished_at or 0.0
+        # While paused, freeze elapsed at the pause moment instead of letting
+        # wall-clock time keep moving; resumed jobs subtract the pause span.
+        if self.status == "paused" and self.paused_at > 0:
+            end = self.paused_at
+        else:
+            end = self.finished_at or 0.0
         return max(0.0, (end or __import__("time").time()) - self.started_at - self.paused_seconds)
 
     def pause(self) -> None:
         if self.status == "running":
             self.status = "paused"
-            self._pause_started = __import__("time").time()
+            self.paused_at = __import__("time").time()
 
     def finish(self) -> None:
         import time

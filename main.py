@@ -5,7 +5,7 @@ from __future__ import annotations
 import platform
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QProcess, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
@@ -125,7 +125,14 @@ def main() -> None:
     guard.listen(window.activate_window)
     window.show()
     app.processEvents()
-    sys.exit(app.exec())
+    exit_code = app.exec()
+    # An update may have requested a relaunch; by now aboutToQuit has closed
+    # the single-instance guard, so the new EXE can start without being blocked.
+    pending = app.property("launch_after_quit")
+    if pending:
+        QProcess.startDetached(str(pending))
+        log_runtime("app.relaunch", path=str(pending))
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":

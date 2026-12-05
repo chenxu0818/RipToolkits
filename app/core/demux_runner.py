@@ -167,6 +167,7 @@ class DemuxRunner(QObject):
         job.progress = 0.0
         job.elapsed = 0.0
         job.paused_seconds = 0.0
+        job.paused_at = 0.0
         job.started_at = time.time()
         job.finished_at = 0.0
         job.log = []
@@ -328,22 +329,30 @@ class DemuxRunner(QObject):
                 process.deleteLater()
             except RuntimeError:
                 pass
+        # A job aborted while paused still accrues that last pause span.
+        if self._paused_at:
+            job.paused_seconds += time.monotonic() - self._paused_at
+            self._paused_at = 0.0
+            job.paused_at = 0.0
         job.status = status
         job.finished_at = time.time()
         job.elapsed = max(0.0, job.finished_at - job.started_at - job.paused_seconds)
+        summary = [
+            f"Job ended: {datetime.fromtimestamp(job.finished_at).isoformat(timespec='seconds')}",
+            f"Total elapsed: {_format_seconds(job.elapsed)}",
+        ]
         if status == "failed":
             job.error = self._failure or job.error
-            self._append_log(job, [f"Job failed: {job.error}"])
+            self._append_log(job, [f"Job failed: {job.error}"] + summary)
+        elif status == "aborted":
+            # Keep the progress reached so far - abort is not a completed job.
+            self._append_log(job, ["Job aborted by user"] + summary)
         else:
             if job.export_chapters and self._chapters:
                 path = write_chapters(job, self._chapters)
                 if path:
                     self._append_log(job, [f"Chapters exported: {path}"])
-            self._append_log(job, [
-                "All tracks extracted successfully",
-                f"Job ended: {datetime.fromtimestamp(job.finished_at).isoformat(timespec='seconds')}",
-                f"Total elapsed: {_format_seconds(job.elapsed)}",
-            ])
+            self._append_log(job, ["All tracks extracted successfully"] + summary)
             job.progress = 100.0
         self.current = None
         self._finalized = True
@@ -361,6 +370,7 @@ class DemuxRunner(QObject):
                 self._finalized = True
             job.status = "paused"
             self._paused_at = time.monotonic()
+            job.paused_at = time.time()
             self.jobChanged.emit(job)
 
     def resume(self, job: DemuxJob) -> None:
@@ -368,6 +378,7 @@ class DemuxRunner(QObject):
             if self._paused_at:
                 job.paused_seconds += time.monotonic() - self._paused_at
                 self._paused_at = 0.0
+            job.paused_at = 0.0
             job.status = "running"
             self._step_index = self._step_index  # resume at the interrupted step
             self._start_step()

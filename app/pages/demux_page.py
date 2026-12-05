@@ -421,11 +421,11 @@ class DemuxPage(QWidget):
         self.start_btn = QPushButton()
         self.start_btn.setObjectName("small")
         self.start_btn.setIcon(svg_icon(ICONS["play"], self.colors["success"], 15))
-        self.start_btn.clicked.connect(self.runner.start_all)
+        self.start_btn.clicked.connect(self._on_start_clicked)
         self.pause_btn = QPushButton()
         self.pause_btn.setObjectName("small")
         self.pause_btn.setIcon(svg_icon(ICONS["pause"], self.colors["warning"], 15))
-        self.pause_btn.clicked.connect(self._toggle_pause)
+        self.pause_btn.clicked.connect(self._on_pause_clicked)
         self.abort_btn = QPushButton()
         self.abort_btn.setObjectName("small")
         self.abort_btn.setProperty("danger", True)
@@ -855,21 +855,31 @@ class DemuxPage(QWidget):
         self._update_buttons()
 
     def _update_buttons(self) -> None:
+        current = self.runner.current
+        status = current.status if current is not None else ""
+        has_queued = any(j.status == "queued" for j in self.runner.jobs)
         job = self._selected_job()
-        running = self.runner.current is not None
-        self.start_btn.setEnabled(any(j.status == "queued" for j in self.runner.jobs) and not running)
-        self.pause_btn.setEnabled(bool(job and job.status in ("running", "paused")))
-        self.abort_btn.setEnabled(bool(job and job.status in ("running", "paused")))
+        # Start button doubles as Resume: enabled only when nothing is actively
+        # running (a paused current task, or queued jobs with no active task).
+        self.start_btn.setEnabled(status == "paused" or (current is None and has_queued))
+        self.start_btn.setToolTip(tr("common.resume") if status == "paused" else tr("common.start"))
+        # Pause button is only meaningful for a running task.
+        self.pause_btn.setEnabled(status == "running")
+        self.pause_btn.setToolTip(tr("common.pause"))
+        self.abort_btn.setEnabled(bool(current and current.status in ("running", "paused")))
         self.remove_btn.setEnabled(bool(job and job.status not in ("running", "paused")))
 
-    def _toggle_pause(self) -> None:
-        job = self._selected_job()
-        if job is None:
-            return
-        if job.status == "running":
-            self.runner.pause(job)
-        elif job.status == "paused":
-            self.runner.resume(job)
+    def _on_start_clicked(self) -> None:
+        current = self.runner.current
+        if current is not None and current.status == "paused":
+            self.runner.resume(current)
+        else:
+            self.runner.start_all()
+
+    def _on_pause_clicked(self) -> None:
+        current = self.runner.current
+        if current is not None and current.status == "running":
+            self.runner.pause(current)
 
     def _abort_selected(self) -> None:
         job = self._selected_job()

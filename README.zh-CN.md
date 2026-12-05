@@ -30,7 +30,7 @@
 ### 其他功能
 
 - **视频 Remux**：界面占位，规划中（暂未实现）。
-- **设置**：界面语言（English / 简体中文 / 繁體中文）、深浅主题、默认输出目录、日志有效期（默认 30 天，可设置 1-365 天）、GitHub Releases 更新检查。更新检查只提示是否有新版本，不会自动下载或安装；如需升级请到 Release 页面手动下载。检查时使用内置 CA 根证书，证书验证失败会绕过系统代理重试一次并给出排查提示。同时只允许运行一个实例，再次双击 EXE 会激活已打开的窗口。
+- **设置**：界面语言（English / 简体中文 / 繁體中文）、深浅主题、默认输出目录、日志有效期（默认 30 天，可设置 1-365 天）、GitHub Releases 更新检查。发现新版本时弹窗询问是否下载；Windows x64 安装包会保存到当前 EXE 同目录，下载完成后再询问是否关闭当前版本并打开新版本。任一弹窗点「否/取消」都不会改动当前版本。检查与下载均使用内置 CA 根证书，证书验证失败会绕过系统代理重试一次并给出排查提示。同时只允许运行一个实例，再次双击 EXE 会激活已打开的窗口。
 - 深色 / 浅色两套现代化科技风主题，可实时切换（默认浅色）。
 - 内置 FFmpeg / FFprobe **9.1**（gyan.dev essentials build，仅用于解码）、**x264 r3222**（8/10-bit）与 **x265 4.3+171**（8/10-bit，MSVC VS2026 PGO 构建）原生编码器，无需额外安装；版本号显示在「设置 → 关于」。
 
@@ -87,11 +87,11 @@ python main.py
 
 ## 构建（Windows 单文件版）
 
-产物为 `dist/RipToolkits-v1.1.0-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
+产物为 `dist/RipToolkits-v1.1.1-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.1.0-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.1.1-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^

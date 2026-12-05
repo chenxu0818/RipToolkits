@@ -30,7 +30,7 @@ A video encoding toolkit built with Python and PySide6.
 ### Other Features
 
 - **Video Remux**: placeholder page, planned but not yet implemented.
-- **Settings**: UI language (English / Simplified Chinese / Traditional Chinese), light and dark themes, default output directory, log retention (30 days by default, allowed range 1-365 days), and GitHub Releases update checks. The update check only reports whether a newer version exists; it never downloads or installs anything, so upgrade manually from the Releases page. It uses the bundled CA root certificates, retries once without the system proxy if certificate verification fails, and shows troubleshooting guidance. Only one instance can run at a time; launching the EXE again activates the existing window.
+- **Settings**: UI language (English / Simplified Chinese / Traditional Chinese), light and dark themes, default output directory, log retention (30 days by default, allowed range 1-365 days), and GitHub Releases update checks. When a newer version is found, a dialog asks whether to download it; the Windows x64 build is saved next to the current EXE, and a second prompt offers to close this version and launch the new one. Cancelling either prompt leaves the current version untouched. It uses the bundled CA root certificates, retries once without the system proxy if certificate verification fails, and shows troubleshooting guidance. Only one instance can run at a time; launching the EXE again activates the existing window.
 - Two modern tech-style themes, light and dark, switchable at runtime (light by default).
 - Bundled FFmpeg / FFprobe **9.1** (gyan.dev essentials build, decode only), **x264 r3222** (8/10-bit), and **x265 4.3+171** (8/10-bit, MSVC VS2026 PGO build) native encoders; no extra installation is needed. Version numbers are shown in **Settings → About**.
 
@@ -87,11 +87,11 @@ When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe)
 
 ## Build (Windows Single-File)
 
-The output is `dist/RipToolkits-v1.1.0-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
+The output is `dist/RipToolkits-v1.1.1-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.1.0-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.1.1-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^

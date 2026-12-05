@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import ssl
+import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -26,6 +31,7 @@ from ..runtime_log import log_runtime
 from ..settings import (
     MAX_LOG_RETENTION_DAYS,
     MIN_LOG_RETENTION_DAYS,
+    app_dir,
     cleanup_old_logs,
     resource_dir,
 )
@@ -66,8 +72,33 @@ def _is_cert_error(exc: BaseException) -> bool:
     return False
 
 
+def _build_opener(context, use_proxy: bool):
+    """Shared HTTP opener: bundled CA, proxy on/off (never disables TLS)."""
+    handlers = []
+    if not use_proxy:
+        handlers.append(urllib.request.ProxyHandler({}))
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(*handlers)
+
+
+def _request(url: str):
+    return urllib.request.Request(url, headers={"User-Agent": "RipToolkits"})
+
+
+def _windows_asset(data: dict) -> tuple[str, str]:
+    """Pick the Windows x64 EXE asset from a GitHub release payload."""
+    for asset in data.get("assets") or []:
+        name = str(asset.get("name") or "")
+        lowered = name.lower()
+        if lowered.endswith(".exe") and ("win-x64" in lowered or "win64" in lowered or "windows" in lowered):
+            return str(asset.get("browser_download_url") or ""), name
+    return "", ""
+
+
 class UpdateChecker(QThread):
     result = Signal(str, str)  # kind -> text
+    found = Signal(str, str, str)  # version tag, download URL, asset name
 
     def __init__(self, repo_url: str, parent=None):
         super().__init__(parent)
@@ -75,15 +106,8 @@ class UpdateChecker(QThread):
 
     @staticmethod
     def _fetch(url: str, context, use_proxy: bool):
-        handlers = []
-        if not use_proxy:
-            # An empty ProxyHandler disables the system proxy (not TLS verification).
-            handlers.append(urllib.request.ProxyHandler({}))
-        if context is not None:
-            handlers.append(urllib.request.HTTPSHandler(context=context))
-        opener = urllib.request.build_opener(*handlers)
-        request = urllib.request.Request(url, headers={"User-Agent": "RipToolkits"})
-        with opener.open(request, timeout=12) as response:
+        opener = _build_opener(context, use_proxy)
+        with opener.open(_request(url), timeout=12) as response:
             return json.loads(response.read().decode("utf-8"))
 
     def run(self) -> None:
@@ -112,6 +136,8 @@ class UpdateChecker(QThread):
                 raise ValueError("no release found")
             if _version_tuple(latest) > _version_tuple(APP_VERSION_TAG):
                 self.result.emit("warning", tr("settings.updateAvailable", version=latest))
+                url, asset_name = _windows_asset(data)
+                self.found.emit(latest, url, asset_name)
             else:
                 self.result.emit("success", tr("settings.upToDate"))
         except Exception as exc:  # network / API errors must never crash the UI
@@ -124,6 +150,65 @@ class UpdateChecker(QThread):
 def _version_tuple(text: str) -> tuple:
     parts = re.findall(r"\d+", text)
     return tuple(int(part) for part in parts[:3]) if parts else (0,)
+
+
+class UpdateDownloader(QThread):
+    """Stream a release asset to the EXE directory without blocking the UI."""
+
+    progress = Signal(int)  # 0-100
+    finished_ok = Signal(str)  # saved path
+    failed = Signal(str)
+
+    def __init__(self, url: str, target: str, parent=None):
+        super().__init__(parent)
+        self.url = url
+        self.target = target  # full local path, EXE directory
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        temp = self.target + ".part"
+        try:
+            context = _ca_context()
+            try:
+                response = _build_opener(context, True).open(_request(self.url), timeout=60)
+            except Exception as exc:
+                if not _is_cert_error(exc):
+                    raise
+                log_runtime("settings.update.downloadRetry", mode="no-proxy", detail=str(exc))
+                response = _build_opener(context, False).open(_request(self.url), timeout=60)
+            with response:
+                total = int(response.headers.get("Content-Length") or 0)
+                received = 0
+                with open(temp, "wb") as handle:
+                    while not self._cancelled:
+                        chunk = response.read(256 * 1024)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
+                        received += len(chunk)
+                        if total > 0:
+                            self.progress.emit(min(100, int(received * 100 / total)))
+            if self._cancelled:
+                try:
+                    os.remove(temp)
+                except OSError:
+                    pass
+                return
+            os.replace(temp, self.target)
+            self.finished_ok.emit(self.target)
+        except Exception as exc:
+            try:
+                if os.path.exists(temp):
+                    os.remove(temp)
+            except OSError:
+                pass
+            if _is_cert_error(exc):
+                self.failed.emit(tr("settings.updateCertFailed"))
+            else:
+                self.failed.emit(tr("settings.downloadFailed", error=str(exc)))
 
 
 class _NoWheelSpinBox(NoWheelSpinBox):
@@ -152,6 +237,7 @@ class SettingsPage(QWidget):
         self.colors = palette(theme)
         self._label_keys: list[tuple[QLabel, str]] = []
         self._checker: UpdateChecker | None = None
+        self._downloader: UpdateDownloader | None = None
         self._build_ui()
         self._load_values()
         self.retranslate()
@@ -406,8 +492,63 @@ class SettingsPage(QWidget):
         self.update_status.setText(tr("settings.checking"))
         self._checker = UpdateChecker(self.settings.repo_url, self)
         self._checker.result.connect(self._on_update_result)
+        self._checker.found.connect(self._on_update_found)
         log_runtime("settings.update.check", repo=self.settings.repo_url)
         self._checker.start()
+
+    def _on_update_found(self, version: str, url: str, asset_name: str) -> None:
+        """Ask whether to download the discovered version (Cancel just closes)."""
+        message = tr("settings.newVersionAsk", version=version)
+        answer = QMessageBox.question(
+            self, tr("settings.newVersionTitle"), message,
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        if not url or not asset_name:
+            QMessageBox.warning(self, tr("common.error"), tr("settings.downloadNoAsset"))
+            return
+        target = os.path.join(str(app_dir()), asset_name)
+        self.update_status.setText(tr("settings.downloading"))
+        self.check_btn.setEnabled(False)
+        self._downloader = UpdateDownloader(url, target, self)
+        self._downloader.progress.connect(self._on_download_progress)
+        self._downloader.finished_ok.connect(self._on_download_finished)
+        self._downloader.failed.connect(self._on_download_failed)
+        log_runtime("settings.update.download", version=version, asset=asset_name)
+        self._downloader.start()
+
+    def _on_download_progress(self, percent: int) -> None:
+        self.update_status.setText(tr("settings.downloadingPercent", percent=percent))
+
+    def _on_download_finished(self, path: str) -> None:
+        self.check_btn.setEnabled(True)
+        self.update_status.setText(tr("settings.downloadDone", path=path))
+        log_runtime("settings.update.downloaded", path=path)
+        answer = QMessageBox.question(
+            self, tr("settings.launchTitle"), tr("settings.launchAsk"),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        self._launch_new_version(path)
+
+    def _on_download_failed(self, message: str) -> None:
+        self.check_btn.setEnabled(True)
+        self.update_status.setText(message)
+        self.update_status.setStyleSheet(f"color: {self.colors.get('danger', '#e05561')};")
+        QMessageBox.warning(self, tr("common.error"), message)
+
+    @staticmethod
+    def _launch_new_version(path: str) -> None:
+        """Flag the new EXE for main() to start after this instance fully exits."""
+        app = QApplication.instance()
+        if app is not None:
+            # main() reads this after the event loop stops and the single-instance
+            # guard has been released, so the new build starts cleanly.
+            app.setProperty("launch_after_quit", path)
+            app.quit()
+        log_runtime("settings.update.launch", path=path)
 
     def _on_update_result(self, kind: str, text: str) -> None:
         log_runtime(
