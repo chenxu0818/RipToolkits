@@ -27,6 +27,14 @@ A video encoding toolkit built with Python and PySide6.
 - Detected chapters appear as a chapter row at the end of the track list; tick its "Use" cell to export them as an OGM-compatible text file. Options: keep only forced subtitles, and split the embedded AC-3 core from TrueHD. Forced subtitles are the tracks flagged as forced by the source; the option filters the selected subtitles to those, leaving video and audio untouched.
 - The page mirrors the re-encode layout: a queue table with live progress / elapsed time, a details panel with command and log, and start / pause / resume / stop controls. Files, playlist files, `index.bdmv`, and disc folders can be dragged into the input field, or picked with the file and folder buttons. The queue is saved to `demux_queue.json` next to the executable.
 
+### PT-GEN (Implemented)
+
+- Generates PT-style media information posts from a Douban subject link such as `https://movie.douban.com/subject/36449466/` or an IMDb title link such as `https://www.imdb.com/title/tt38277657/`.
+- The source is auto-detected from the pasted link, and can also be chosen manually with the source dropdown (Auto detect / Douban / IMDb). Click **Generate** to fetch and render the result.
+- Supports movies, TV series, documentaries, variety shows, animation and other subject types. The output follows the familiar PT-GEN BBCode layout with title, original and translated names, year, country, genre, language, runtime, release date, ratings, links, tags, episode count, directors, cast with character names, and synopsis.
+- Douban poster images are repaired during generation: the working image host is used and the large poster variant is selected, so the `[img]` link opens correctly instead of returning an error.
+- The result box shows the source, subject ID, character count and line count above the text, with **Copy** and **Clear** buttons on the right. IMDb results are built entirely from IMDb data, including the poster, ratings and synopsis, with no Douban information mixed in.
+
 ### Other Features
 
 - **Video Remux**: placeholder page, planned but not yet implemented.

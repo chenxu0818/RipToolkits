@@ -21,6 +21,7 @@ from .core.runner import JobRunner
 from .i18n import LANGUAGES, i18n, tr
 from .pages.demux_page import DemuxPage
 from .pages.placeholder_page import PlaceholderPage
+from .pages.ptgen_page import PtgenPage
 from .pages.reencode_page import ReencodePage
 from .pages.settings_page import SettingsPage
 from .runtime_log import log_runtime
@@ -31,7 +32,7 @@ from .widgets import NoWheelComboBox
 
 
 class MainWindow(QMainWindow):
-    PAGES = ["reencode", "demux", "remux", "settings"]
+    PAGES = ["reencode", "demux", "remux", "ptgen", "settings"]
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -103,7 +104,7 @@ class MainWindow(QMainWindow):
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: list[QPushButton] = []
-        for index, page in enumerate(self.PAGES[:3]):
+        for index, page in enumerate(self.PAGES[:4]):
             button = QPushButton(f"  {tr(f'nav.{page}')}")
             button.setObjectName("nav")
             button.setCheckable(True)
@@ -122,7 +123,7 @@ class MainWindow(QMainWindow):
         settings_button.setCheckable(True)
         settings_button.setIcon(svg_icon(ICONS["settings"], palette(self.settings.theme)["text_dim"], 19))
         settings_button.setIconSize(QSize(19, 19))
-        self.nav_group.addButton(settings_button, 3)
+        self.nav_group.addButton(settings_button, 4)
         self.nav_buttons.append(settings_button)
         layout.addWidget(settings_button)
         self._nav_labels = [nav_label, system_label]
@@ -190,6 +191,8 @@ class MainWindow(QMainWindow):
             widget = PlaceholderPage(page, self.settings.theme, self)
             self.placeholder_pages[page] = widget
             self.stack.addWidget(widget)
+        self.ptgen_page = PtgenPage(self.settings, self.settings.theme, self)
+        self.stack.addWidget(self.ptgen_page)
         self.settings_page = SettingsPage(self.settings, self.settings.theme, self)
         self.stack.addWidget(self.settings_page)
 
@@ -200,6 +203,7 @@ class MainWindow(QMainWindow):
         self.settings_page.themeChanged.connect(self.apply_theme)
         self.reencode_page.messageChanged.connect(self._set_status)
         self.demux_page.messageChanged.connect(self._set_status)
+        self.ptgen_page.messageChanged.connect(self._set_status)
         self.runner.jobChanged.connect(self._on_job_changed)
 
     def _navigate(self, index: int) -> None:
@@ -273,6 +277,7 @@ class MainWindow(QMainWindow):
             page.apply_theme(theme)
         self.reencode_page.apply_theme(theme)
         self.demux_page.apply_theme(theme)
+        self.ptgen_page.apply_theme(theme)
         self.settings_page.apply_theme(theme)
         self._set_status(self.status_text.text(), "info")
 
@@ -290,6 +295,7 @@ class MainWindow(QMainWindow):
         self._navigate(index)
         self.reencode_page.retranslate()
         self.demux_page.retranslate()
+        self.ptgen_page.retranslate()
         for page in self.placeholder_pages.values():
             page.retranslate()
         self.settings_page.retranslate()
