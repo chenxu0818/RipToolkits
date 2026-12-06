@@ -32,7 +32,8 @@ A video encoding toolkit built with Python and PySide6.
 - Generates PT-style media information posts from a Douban subject link such as `https://movie.douban.com/subject/36449466/` or an IMDb title link such as `https://www.imdb.com/title/tt38277657/`.
 - The source is auto-detected from the pasted link, and can also be chosen manually with the source dropdown (Auto detect / Douban / IMDb). Click **Generate** to fetch and render the result.
 - Supports movies, TV series, documentaries, variety shows, animation and other subject types. The output follows the familiar PT-GEN BBCode layout with title, original and translated names, year, country, genre, language, runtime, release date, ratings, links, tags, episode count, directors, cast with character names, and synopsis.
-- Douban poster images are repaired during generation: the working image host is used and the large poster variant is selected, so the `[img]` link opens correctly instead of returning an error.
+- Douban poster images are repaired during generation: the working image host is used and the large poster variant is selected, so the `[img]` link opens correctly instead of returning an error. When a Douban subject carries an IMDb ID, both the Douban and IMDb posters are included.
+- IMDb ratings and links are added to Douban results only when Douban itself provides an IMDb ID; titles are never searched on IMDb by name, which could match the wrong title.
 - The result box shows the source, subject ID, character count and line count above the text, with **Copy** and **Clear** buttons on the right. IMDb results are built entirely from IMDb data, including the poster, ratings and synopsis, with no Douban information mixed in.
 
 ### Other Features
@@ -95,7 +96,7 @@ When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe)
 
 ## Build (Windows Single-File)
 
-The output is `dist/RipToolkits-v1.2.1-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
+The output is `dist/RipToolkits-v1.2.2-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^

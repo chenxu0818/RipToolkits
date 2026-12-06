@@ -2,12 +2,13 @@
 
 Data sources
 ------------
-Douban desktop pages are protected by a proof-of-work challenge, so the mobile
-``rexxar`` JSON endpoints are used instead. They expose the same subject data
-plus separate endpoints for cast roles and tags. IMDb pages are blocked by an
-AWS WAF challenge (HTTP 202), so IMDb's public GraphQL endpoint is queried
-directly for ratings, credits, plot and images; the suggestion endpoint is
-only a fallback. IMDb results never mix in Douban data.
+Douban subject data comes from the mobile ``rexxar`` JSON endpoints (cast roles,
+tags and the IMDb-bearing description have their own endpoints). IMDb info is
+only added when Douban itself carries an IMDb ID, never by searching titles.
+IMDb pages are blocked by an AWS WAF challenge (HTTP 202), so IMDb's public
+GraphQL endpoint supplies ratings, credits, plot and images; the suggestion
+endpoint is only a fallback. IMDb-link results never mix in Douban data, while
+Douban results include both posters when an IMDb ID is present.
 
 Douban poster images on ``img3`` / ``img9`` return HTTP 418 in many networks
 while ``img1`` serves the same files, so every doubanio image URL is rewritten
@@ -177,6 +178,28 @@ def _douban_tags(media_id: str) -> list[str]:
         return []
 
 
+def _douban_imdb_id(media_id: str) -> str:
+    """Read the IMDb ID from Douban's own description endpoint.
+
+    The subject API has no IMDb ID field, but the rexxar ``desc`` endpoint
+    returns an HTML block containing it. The ID is only trusted when it comes
+    from Douban itself; titles are never searched on IMDb by name, which would
+    mismatch duplicate titles.
+    """
+    try:
+        data = _fetch(DOUBAN_API + media_id + "/desc", referer="https://m.douban.com/")
+    except PtsError:
+        return ""
+    page = data.get("html", "") if isinstance(data, dict) else ""
+    # desc endpoint renders a table: <td>IMDb</td><td>tt38277657</td>
+    match = re.search(r"<td>\s*IMDb\s*</td>\s*<td>\s*(tt\d{7,10})\b", page, re.I)
+    if not match:
+        match = re.search(r"IMDb\s*[:：]?\s*</span>\s*(tt\d{7,10})\b", page, re.I)
+    if not match:
+        match = re.search(r"imdb\.com/title/(tt\d{7,10})\b", page, re.I)
+    return match.group(1).lower() if match else ""
+
+
 def _imdb_suggest(query: str, year: str = "") -> dict | None:
     """Look up an IMDb title by ``tt`` ID or by name.
 
@@ -241,14 +264,21 @@ def _imdb_details(media_id: str) -> dict | None:
     return title if isinstance(title, dict) else None
 
 
-def _imdb_rating(item: dict | None) -> tuple[str, str]:
-    """Return (rating line value, IMDb URL). Suggest lacks ratings."""
-    if not item:
-        return "0.0 / 10 from 0 users", ""
-    imdb_id = _clean(item.get("id"))
-    # The suggestion payload does not carry vote counts; keep the familiar
-    # PT-GEN placeholder rather than inventing a score.
-    return "0.0 / 10 from 0 users", IMDB_TITLE.format(id=imdb_id)
+def _imdb_rating(item: dict | None, details: dict | None = None) -> tuple[str, str]:
+    """Return (rating line value, IMDb URL).
+
+    ``details`` is an IMDb GraphQL title node and carries the real aggregate
+    rating and vote count. Without it the suggestion payload has no scores, so
+    keep the familiar PT-GEN placeholder rather than inventing a value.
+    """
+    rating = (details or {}).get("ratingsSummary") or {}
+    try:
+        value = float(rating.get("aggregateRating"))
+        score = f"{value:.1f} / 10 from {rating.get('voteCount') or 0} users"
+    except (TypeError, ValueError):
+        score = "0.0 / 10 from 0 users"
+    imdb_id = _clean((item or {}).get("id"))
+    return score, IMDB_TITLE.format(id=imdb_id) if imdb_id else ""
 
 
 def _douban_rating(data: dict) -> str:
@@ -291,12 +321,23 @@ L = {
 }
 
 
-def build_bbcode(data: dict, celebrities: dict, tags: list[str], imdb_item: dict | None) -> str:
-    """Render the PT-GEN BBCode for one Douban subject."""
+def build_bbcode(data: dict, celebrities: dict, tags: list[str], imdb_id: str = "",
+                 imdb_details: dict | None = None) -> str:
+    """Render the PT-GEN BBCode for one Douban subject.
+
+    When Douban carries an IMDb ID, both the Douban poster and the IMDb poster
+    are emitted (Douban images may be blocked), and real IMDb rating/link are
+    added. Without an ID no IMDb lines are produced at all.
+    """
     lines: list[str] = []
     poster = _poster(data.get("cover_url") or (data.get("pic") or {}).get("large"))
     if poster:
         lines.append(f"[img]{poster}[/img]")
+
+    if imdb_id and imdb_details:
+        imdb_poster = _clean((imdb_details.get("primaryImage") or {}).get("url"))
+        if imdb_poster and imdb_poster != poster:
+            lines.append(f"[img]{imdb_poster}[/img]")
 
     lines.append(_line(L["title"], _clean(data.get("title"))))
 
@@ -314,10 +355,10 @@ def build_bbcode(data: dict, celebrities: dict, tags: list[str], imdb_item: dict
     lines.append(_line(L["runtime"], " / ".join(_list(data.get("durations")))))
     lines.append(_line(L["pubdate"], " / ".join(_list(data.get("pubdate")))))
 
-    imdb_rating, imdb_url = _imdb_rating(imdb_item)
-    lines.append(_line(L["imdb_score"], imdb_rating))
-    if imdb_url:
-        lines.append(_line(L["imdb_url"], imdb_url))
+    if imdb_id:
+        imdb_rating, _ = _imdb_rating({"id": imdb_id}, imdb_details)
+        lines.append(_line(L["imdb_score"], imdb_rating))
+        lines.append(_line(L["imdb_url"], IMDB_TITLE.format(id=imdb_id)))
     lines.append(_line(L["douban_score"], _douban_rating(data)))
     lines.append(_line(L["douban_url"], _clean(data.get("url")) or DOUBAN_SUBJECT.format(id=data.get("id", ""))))
 
@@ -447,25 +488,13 @@ def generate(text: str, forced: str = "") -> GenResult:
 
     if source.kind == "douban":
         data = _douban_subject(source.media_id)
-        imdb_item: dict | None = None
-        # Resolve the IMDb ID by name so the result carries both an IMDb link
-        # and rating. Try English aliases first, then the Chinese title.
-        year = _clean(data.get("year"))
-        candidates: list[str] = []
-        for value in _list(data.get("aka_en")) + _list(data.get("aka")):
-            cleaned = _clean(value)
-            if re.search(r"[A-Za-z]{3}", cleaned):
-                candidates.append(cleaned)
-        candidates.append(_clean(data.get("title")))
-        for query in candidates:
-            if not query:
-                continue
-            imdb_item = _imdb_suggest(query, year)
-            if imdb_item:
-                break
+        # IMDb info is included only when Douban itself carries an IMDb ID.
+        # Never search by title: duplicate titles would produce wrong matches.
+        imdb_id = _douban_imdb_id(source.media_id)
+        imdb_details = _imdb_details(imdb_id) if imdb_id else None
         celebrities = _douban_celebrities(source.media_id)
         tags = _douban_tags(source.media_id)
-        body = build_bbcode(data, celebrities, tags, imdb_item)
+        body = build_bbcode(data, celebrities, tags, imdb_id, imdb_details)
         return GenResult("douban", source.media_id, body, _clean(data.get("title")),
                          _clean(data.get("url")) or DOUBAN_SUBJECT.format(id=source.media_id))
 

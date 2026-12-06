@@ -254,16 +254,21 @@ class SettingsPage(QWidget):
         layout.addWidget(content)
         return frame
 
+    # Setting labels share a fixed width so label and control sit on the same
+    # row while all controls still line up vertically.
+    FIELD_LABEL_WIDTH = 150
+
     def _field(self, key: str, widget: QWidget) -> QWidget:
         wrapper = QWidget()
-        layout = QVBoxLayout(wrapper)
+        layout = QHBoxLayout(wrapper)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5)
+        layout.setSpacing(10)
         label = QLabel(tr(key))
         label.setObjectName("fieldLabel")
+        label.setFixedWidth(self.FIELD_LABEL_WIDTH)
         self._label_keys.append((label, key))
         layout.addWidget(label)
-        layout.addWidget(widget)
+        layout.addWidget(widget, 1)
         return wrapper
 
     def _row(self, *widgets) -> QHBoxLayout:
@@ -306,10 +311,8 @@ class SettingsPage(QWidget):
         self.theme_combo.addItem(tr("header.theme.light"), "light")
         self.theme_combo.addItem(tr("header.theme.dark"), "dark")
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
-        general_layout.addLayout(self._row(
-            self._field("settings.language", self.language_combo),
-            self._field("settings.theme", self.theme_combo),
-        ))
+        general_layout.addWidget(self._field("settings.language", self.language_combo))
+        general_layout.addWidget(self._field("settings.theme", self.theme_combo))
         hint = QLabel(tr("settings.languageHint"))
         hint.setObjectName("hint")
         self._label_keys.append((hint, "settings.languageHint"))
@@ -324,16 +327,18 @@ class SettingsPage(QWidget):
         self.output_edit = QLineEdit()
         self.output_btn = self._small(tr("common.browse"))
         self.output_btn.clicked.connect(self._browse_output)
-        wrapper = QWidget()
-        wrapper.setLayout(QVBoxLayout())
-        wrapper.layout().setContentsMargins(0, 0, 0, 0)
-        wrapper.layout().setSpacing(5)
+        out_field = QWidget()
+        out_row = QHBoxLayout(out_field)
+        out_row.setContentsMargins(0, 0, 0, 0)
+        out_row.setSpacing(10)
         lbl = QLabel(tr("settings.output"))
         lbl.setObjectName("fieldLabel")
+        lbl.setFixedWidth(self.FIELD_LABEL_WIDTH)
         self._label_keys.append((lbl, "settings.output"))
-        wrapper.layout().addWidget(lbl)
-        wrapper.layout().addLayout(self._row(self.output_edit, self.output_btn))
-        output_layout.addWidget(wrapper)
+        out_row.addWidget(lbl)
+        out_row.addWidget(self.output_edit, 1)
+        out_row.addWidget(self.output_btn)
+        output_layout.addWidget(out_field)
         layout.addWidget(self._section("settings.output", output))
 
         # Log retention -----------------------------------------------------
@@ -359,16 +364,17 @@ class SettingsPage(QWidget):
         updates_layout.setSpacing(10)
         self.repo_edit = QLineEdit()
         self.repo_edit.setPlaceholderText("https://github.com/owner/repo")
-        wrapper = QWidget()
-        wrapper.setLayout(QVBoxLayout())
-        wrapper.layout().setContentsMargins(0, 0, 0, 0)
-        wrapper.layout().setSpacing(5)
+        repo_field = QWidget()
+        repo_row = QHBoxLayout(repo_field)
+        repo_row.setContentsMargins(0, 0, 0, 0)
+        repo_row.setSpacing(10)
         lbl = QLabel(tr("settings.repo"))
         lbl.setObjectName("fieldLabel")
+        lbl.setFixedWidth(self.FIELD_LABEL_WIDTH)
         self._label_keys.append((lbl, "settings.repo"))
-        wrapper.layout().addWidget(lbl)
-        wrapper.layout().addWidget(self.repo_edit)
-        updates_layout.addWidget(wrapper)
+        repo_row.addWidget(lbl)
+        repo_row.addWidget(self.repo_edit, 1)
+        updates_layout.addWidget(repo_field)
 
         self.check_btn = QPushButton(tr("settings.checkUpdates"))
         self.check_btn.setIcon(svg_icon(ICONS["refresh"], self.colors["accent"], 15))
