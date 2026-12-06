@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QApplication,
@@ -52,7 +51,7 @@ from ..i18n import i18n, tr
 from ..runtime_log import log_runtime
 from ..settings import demux_queue_file, normalise_path  # PATH CONVENTION
 from ..theme import ICONS, build_stylesheet, palette, svg_icon
-from ..widgets import FileDropLineEdit, NoWheelComboBox
+from ..widgets import FileDropLineEdit, NoWheelComboBox, show_warning
 
 
 class ProgressDelegate(QStyledItemDelegate):
@@ -691,7 +690,7 @@ class DemuxPage(QWidget):
         self.output_edit.setText(output_dir)
         if not source or not os.path.isfile(source):
             self.messageChanged.emit(tr("demux.msg.noInput"), "error")
-            QMessageBox.warning(self, tr("common.error"), tr("demux.msg.noInput"))
+            show_warning(self, tr("common.error"), tr("demux.msg.noInput"))
             return
         if not self._tracks and self._probe_error:
             self.messageChanged.emit(tr("demux.probeFailed").format(error=self._probe_error), "error")
@@ -699,7 +698,7 @@ class DemuxPage(QWidget):
         selected = [track for track in self._tracks if track.selected]
         if not selected:
             self.messageChanged.emit(tr("demux.msg.noTracks"), "error")
-            QMessageBox.warning(self, tr("common.error"), tr("demux.msg.noTracks"))
+            show_warning(self, tr("common.error"), tr("demux.msg.noTracks"))
             return
         job = DemuxJob(
             id=self._next_id, input=source, output_dir=output_dir,

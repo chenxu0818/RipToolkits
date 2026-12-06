@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -63,7 +62,12 @@ from ..settings import load_queue as load_queue_data
 from ..settings import normalise_path  # PATH CONVENTION: normalise every path here.
 from ..settings import save_queue as save_queue_data
 from ..theme import ICONS, build_stylesheet, palette, svg_icon
-from ..widgets import NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSpinBox
+from ..widgets import (
+    NoWheelComboBox,
+    NoWheelDoubleSpinBox,
+    NoWheelSpinBox,
+    ask_yes_no,
+)
 
 
 class ProgressDelegate(QStyledItemDelegate):
@@ -905,14 +909,7 @@ class ReencodePage(QWidget):
         return "", False
 
     def _confirm(self, title: str, text: str) -> bool:
-        box = QMessageBox(self)
-        box.setWindowTitle(title)
-        box.setText(text)
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.button(QMessageBox.Yes).setText(tr("common.yes"))
-        box.button(QMessageBox.No).setText(tr("common.no"))
-        box.setDefaultButton(QMessageBox.No)
-        return box.exec() == QMessageBox.Yes
+        return ask_yes_no(self, title, text)
 
     # ---- template actions ------------------------------------------------
     def _apply_templates(self) -> None:

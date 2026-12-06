@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -36,7 +35,7 @@ from ..settings import (
     resource_dir,
 )
 from ..theme import ICONS, palette, svg_icon
-from ..widgets import NoWheelComboBox, NoWheelSpinBox
+from ..widgets import NoWheelComboBox, NoWheelSpinBox, ask_yes_no, show_warning
 from ..version import (
     APP_VERSION,
     APP_VERSION_TAG,
@@ -499,14 +498,10 @@ class SettingsPage(QWidget):
     def _on_update_found(self, version: str, url: str, asset_name: str) -> None:
         """Ask whether to download the discovered version (Cancel just closes)."""
         message = tr("settings.newVersionAsk", version=version)
-        answer = QMessageBox.question(
-            self, tr("settings.newVersionTitle"), message,
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
+        if not ask_yes_no(self, tr("settings.newVersionTitle"), message):
             return
         if not url or not asset_name:
-            QMessageBox.warning(self, tr("common.error"), tr("settings.downloadNoAsset"))
+            show_warning(self, tr("common.error"), tr("settings.downloadNoAsset"))
             return
         target = os.path.join(str(app_dir()), asset_name)
         self.update_status.setText(tr("settings.downloading"))
@@ -525,11 +520,7 @@ class SettingsPage(QWidget):
         self.check_btn.setEnabled(True)
         self.update_status.setText(tr("settings.downloadDone", path=path))
         log_runtime("settings.update.downloaded", path=path)
-        answer = QMessageBox.question(
-            self, tr("settings.launchTitle"), tr("settings.launchAsk"),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
+        if not ask_yes_no(self, tr("settings.launchTitle"), tr("settings.launchAsk")):
             return
         self._launch_new_version(path)
 
@@ -537,7 +528,7 @@ class SettingsPage(QWidget):
         self.check_btn.setEnabled(True)
         self.update_status.setText(message)
         self.update_status.setStyleSheet(f"color: {self.colors.get('danger', '#e05561')};")
-        QMessageBox.warning(self, tr("common.error"), message)
+        show_warning(self, tr("common.error"), message)
 
     @staticmethod
     def _launch_new_version(path: str) -> None:

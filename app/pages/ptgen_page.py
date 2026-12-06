@@ -173,8 +173,16 @@ class PtgenPage(QWidget):
 
     # ---- behaviour --------------------------------------------------------
     def _on_link_changed(self, text: str) -> None:
-        """Auto-detect the source type and show it as a hint."""
+        """Auto-detect the source type and mirror it in the dropdown."""
         source = detect_source(text)
+        # Detection success selects the detected source; failure falls back to
+        # the Auto option. Keep the dropdown in sync with the pasted link.
+        target = source.kind or "auto"
+        index = self.source_combo.findData(target)
+        if index >= 0 and self.source_combo.currentIndex() != index:
+            self.source_combo.blockSignals(True)
+            self.source_combo.setCurrentIndex(index)
+            self.source_combo.blockSignals(False)
         if source.kind:
             self._update_meta_hint(source)
         elif self._result is None:
@@ -197,6 +205,10 @@ class PtgenPage(QWidget):
         # Auto mode: let the core detect, don't force a wrong type.
         if forced == "auto":
             forced = ""
+        # Clear the previous result as soon as a new generation starts so a
+        # failed fetch can never leave stale text that looks current.
+        self._result = None
+        self.result_edit.clear()
         self.generate_btn.setEnabled(False)
         self.meta_label.setText(tr("ptgen.generating"))
         self.messageChanged.emit(tr("ptgen.generating"), "info")
