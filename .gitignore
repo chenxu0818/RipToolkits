@@ -12,6 +12,7 @@ log/
 output/
 queue.json
 demux_queue.json
+remux_queue.json
 
 # Large bundled binaries (over GitHub's 100 MB per-file limit).
 # Download the FFmpeg 9.1 essentials build from gyan.dev and place

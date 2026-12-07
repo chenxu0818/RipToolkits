@@ -38,7 +38,7 @@ A video encoding toolkit built with Python and PySide6.
 
 ### Other Features
 
-- **Video Remux**: placeholder page, planned but not yet implemented.
+- **Video Remux**: repackage selected video, audio and subtitle streams into a new container (MKV, MP4, MOV, TS or M2TS) with FFmpeg stream copy, with no re-encoding and no quality loss. A single page accepts multiple media files, index.bdmv and MPLS playlists, lists every stream for per-track selection and metadata editing, and can write chapters from an input or a chapter file with either `Chapter <NUM:2>` or `第 <NUM:2> 章` naming. It shows live progress and start / abort controls, and logs each job without a persistent queue.
 - **Settings**: UI language (English / Simplified Chinese / Traditional Chinese), light and dark themes, default output directory, log retention (30 days by default, allowed range 1-365 days), and GitHub Releases update checks. When a newer version is found, a dialog asks whether to download it; the Windows x64 build is saved next to the current EXE, and a second prompt offers to close this version and launch the new one. Cancelling either prompt leaves the current version untouched. It uses the bundled CA root certificates, retries once without the system proxy if certificate verification fails, and shows troubleshooting guidance. Only one instance can run at a time; launching the EXE again activates the existing window.
 - Two modern tech-style themes, light and dark, switchable at runtime (light by default).
 - Bundled FFmpeg / FFprobe **9.1** (gyan.dev essentials build, decode only), **x264 r3222** (8/10-bit), and **x265 4.3+171** (8/10-bit, MSVC VS2026 PGO build) native encoders; no extra installation is needed. Version numbers are shown in **Settings → About**.
@@ -79,7 +79,7 @@ In short: **progress = how much is done, speed = how fast it runs, remaining = r
 - Default output names follow `<original>_<x264 or x265>_<8bit or 10bit>_<YYYYMMDDHHMMSS>.<ext>`. Auto-generated paths update when the encoder or bit depth changes (x264 → `.264`, x265 → `.hevc`).
 - The default output directory is the `output` folder next to the executable.
 - Templates are stored in the `template` folder next to the executable and do not require administrator rights to write.
-- Encode and demux logs are written to the `log` folder next to the executable, split into `reencode`, `remux`, and `demux` subdirectories. Each job has one UTF-8 log file containing the job start / end time, total elapsed time, the command line(s), and the final status. Re-encode logs keep the full native x264/x265 statistics; demux logs list each copied stream and the chapters file. Durations use English `h/m/s` units, with one blank line between modules but none inside a module. The same content is shown on the task details **Log** tab.
+- Encode and demux logs are written to the `log` folder next to the executable, split into `reencode`, `remux`, and `demux` subdirectories. Each job has one UTF-8 log file containing the job start / end time, total elapsed time, the command line(s), and the final status. Re-encode logs keep the full native x264/x265 statistics; demux logs list each copied stream and the chapters file; remux logs list the destination container, selected streams and any codec warnings. Durations use English `h/m/s` units, with one blank line between modules but none inside a module. The same content is shown on the task details **Log** tab.
 - Runtime logs are written by date to `log/app-YYYY-MM-DD.log` next to the executable, recording startup / shutdown, setting changes, template operations, task state, and exceptions. Files larger than 1 MiB are rotated to `app-YYYY-MM-DD-<timestamp>.archive.log`, with at most five archives kept.
 - **Settings → Log → Log retention** defaults to 30 days (allowed range: 1-365 days): on startup and whenever the setting changes, `*.log` files under `log` older than the retention period (by modification time) are removed.
 
@@ -96,7 +96,7 @@ When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe)
 
 ## Build (Windows Single-File)
 
-The output is `dist/RipToolkits-v1.2.4-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
+The output is `dist/RipToolkits-v1.3.0-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^

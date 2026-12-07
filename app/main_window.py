@@ -20,9 +20,9 @@ from PySide6.QtWidgets import (
 from .core.runner import JobRunner
 from .i18n import LANGUAGES, i18n, tr
 from .pages.demux_page import DemuxPage
-from .pages.placeholder_page import PlaceholderPage
 from .pages.ptgen_page import PtgenPage
 from .pages.reencode_page import ReencodePage
+from .pages.remux_page import RemuxPage
 from .pages.settings_page import SettingsPage
 from .runtime_log import log_runtime
 from .settings import resource_dir
@@ -186,11 +186,8 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.reencode_page)
         self.demux_page = DemuxPage(self.settings, self.settings.theme, self)
         self.stack.addWidget(self.demux_page)
-        self.placeholder_pages = {}
-        for page in ["remux"]:
-            widget = PlaceholderPage(page, self.settings.theme, self)
-            self.placeholder_pages[page] = widget
-            self.stack.addWidget(widget)
+        self.remux_page = RemuxPage(self.settings, self.settings.theme, self)
+        self.stack.addWidget(self.remux_page)
         self.ptgen_page = PtgenPage(self.settings, self.settings.theme, self)
         self.stack.addWidget(self.ptgen_page)
         self.settings_page = SettingsPage(self.settings, self.settings.theme, self)
@@ -203,6 +200,7 @@ class MainWindow(QMainWindow):
         self.settings_page.themeChanged.connect(self.apply_theme)
         self.reencode_page.messageChanged.connect(self._set_status)
         self.demux_page.messageChanged.connect(self._set_status)
+        self.remux_page.messageChanged.connect(self._set_status)
         self.ptgen_page.messageChanged.connect(self._set_status)
         self.runner.jobChanged.connect(self._on_job_changed)
 
@@ -273,10 +271,9 @@ class MainWindow(QMainWindow):
         self.status_dot.setStyleSheet(f"color: {colors['success']}; font-size: 12px;")
         for button, page in zip(self.nav_buttons, self.PAGES):
             button.setIcon(svg_icon(ICONS[page], colors["accent"] if button.isChecked() else colors["text_dim"], 19))
-        for page in self.placeholder_pages.values():
-            page.apply_theme(theme)
         self.reencode_page.apply_theme(theme)
         self.demux_page.apply_theme(theme)
+        self.remux_page.apply_theme(theme)
         self.ptgen_page.apply_theme(theme)
         self.settings_page.apply_theme(theme)
         self._set_status(self.status_text.text(), "info")
@@ -295,9 +292,8 @@ class MainWindow(QMainWindow):
         self._navigate(index)
         self.reencode_page.retranslate()
         self.demux_page.retranslate()
+        self.remux_page.retranslate()
         self.ptgen_page.retranslate()
-        for page in self.placeholder_pages.values():
-            page.retranslate()
         self.settings_page.retranslate()
         self.language_combo.blockSignals(True)
         target = self.language_combo.findData(i18n().language)

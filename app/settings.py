@@ -44,6 +44,7 @@ MIN_LOG_RETENTION_DAYS = 1
 MAX_LOG_RETENTION_DAYS = 365
 QUEUE_FILE_NAME = "queue.json"
 DEMUX_QUEUE_FILE_NAME = "demux_queue.json"
+REMUX_QUEUE_FILE_NAME = "remux_queue.json"
 
 
 def log_retention_days(value) -> int:
@@ -94,6 +95,11 @@ def queue_file() -> Path:
 def demux_queue_file() -> Path:
     """Demux task queue file next to the EXE (or project root in source mode)."""
     return app_dir() / DEMUX_QUEUE_FILE_NAME
+
+
+def remux_queue_file() -> Path:
+    """Remux task queue file next to the EXE (or project root in source mode)."""
+    return app_dir() / REMUX_QUEUE_FILE_NAME
 
 
 def load_queue() -> list[dict]:
