@@ -307,7 +307,7 @@ def _person_line(person: dict, director: bool = False) -> str:
 def _line(label: str, value: str) -> str:
     if not value:
         return ""
-    return f"○\u3000{label}\u3000{value}"
+    return f"●\u3000{label}\u3000{value}"
 
 
 # Labels are pre-spaced to the fixed width used by PT-GEN posts, matching the
@@ -381,14 +381,14 @@ def build_bbcode(data: dict, celebrities: dict, tags: list[str], imdb_id: str = 
         actors = [_clean(p.get("name")) for p in (data.get("actors") or []) if _clean(p.get("name"))]
     if actors:
         # Align continuation lines with the first actor's name rather than
-        # leaving them flush left. The label "○　主　　演　" is two columns
+        # leaving them flush left. The label "●　主　　演　" is two columns
         # per full-width glyph, so 14 half-width spaces match its width.
         indent = " " * 14
         lines.append(_line(L["actor"], ("\n" + indent).join(actors)))
 
     intro = _clean(data.get("intro"))
     if intro:
-        lines.append(f"○\u3000{L['intro']}")
+        lines.append(f"●\u3000{L['intro']}")
         lines.append(intro)
     return "\n".join(lines).strip()
 
@@ -458,7 +458,7 @@ def build_imdb_bbcode(data: dict, media_id: str) -> str:
 
     plot = _clean(((data.get("plot") or {}).get("plotText") or {}).get("plainText"))
     if plot:
-        lines.append(f"○\u3000{L['intro']}")
+        lines.append(f"●\u3000{L['intro']}")
         lines.append(plot)
     return "\n".join(lines).strip()
 

@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -235,6 +236,7 @@ class SettingsPage(QWidget):
         self.settings = settings
         self.colors = palette(theme)
         self._label_keys: list[tuple[QLabel, str]] = []
+        self._field_labels: list[QLabel] = []
         self._checker: UpdateChecker | None = None
         self._downloader: UpdateDownloader | None = None
         self._build_ui()
@@ -254,19 +256,21 @@ class SettingsPage(QWidget):
         layout.addWidget(content)
         return frame
 
-    # Setting labels share a fixed width so label and control sit on the same
-    # row while all controls still line up vertically.
-    FIELD_LABEL_WIDTH = 150
+    # Setting labels share a width so controls stay vertically aligned. The
+    # width is measured from the current language's longest label (see
+    # retranslate) instead of a hard-coded 150px, which left a large empty gap
+    # between short labels and their controls in Chinese.
+    FIELD_LABEL_PADDING = 8
 
     def _field(self, key: str, widget: QWidget) -> QWidget:
         wrapper = QWidget()
         layout = QHBoxLayout(wrapper)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
         label = QLabel(tr(key))
         label.setObjectName("fieldLabel")
-        label.setFixedWidth(self.FIELD_LABEL_WIDTH)
         self._label_keys.append((label, key))
+        self._field_labels.append(label)
         layout.addWidget(label)
         layout.addWidget(widget, 1)
         return wrapper
@@ -274,9 +278,9 @@ class SettingsPage(QWidget):
     def _row(self, *widgets) -> QHBoxLayout:
         layout = QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(16)
         for widget in widgets:
-            layout.addWidget(widget)
+            layout.addWidget(widget, 1)
         return layout
 
     @staticmethod
@@ -311,8 +315,10 @@ class SettingsPage(QWidget):
         self.theme_combo.addItem(tr("header.theme.light"), "light")
         self.theme_combo.addItem(tr("header.theme.dark"), "dark")
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
-        general_layout.addWidget(self._field("settings.language", self.language_combo))
-        general_layout.addWidget(self._field("settings.theme", self.theme_combo))
+        general_layout.addLayout(self._row(
+            self._field("settings.language", self.language_combo),
+            self._field("settings.theme", self.theme_combo),
+        ))
         hint = QLabel(tr("settings.languageHint"))
         hint.setObjectName("hint")
         self._label_keys.append((hint, "settings.languageHint"))
@@ -330,11 +336,11 @@ class SettingsPage(QWidget):
         out_field = QWidget()
         out_row = QHBoxLayout(out_field)
         out_row.setContentsMargins(0, 0, 0, 0)
-        out_row.setSpacing(10)
+        out_row.setSpacing(8)
         lbl = QLabel(tr("settings.output"))
         lbl.setObjectName("fieldLabel")
-        lbl.setFixedWidth(self.FIELD_LABEL_WIDTH)
         self._label_keys.append((lbl, "settings.output"))
+        self._field_labels.append(lbl)
         out_row.addWidget(lbl)
         out_row.addWidget(self.output_edit, 1)
         out_row.addWidget(self.output_btn)
@@ -363,15 +369,16 @@ class SettingsPage(QWidget):
         updates_layout.setContentsMargins(0, 0, 0, 0)
         updates_layout.setSpacing(10)
         self.repo_edit = QLineEdit()
+        self.repo_edit.setReadOnly(True)
         self.repo_edit.setPlaceholderText("https://github.com/owner/repo")
         repo_field = QWidget()
         repo_row = QHBoxLayout(repo_field)
         repo_row.setContentsMargins(0, 0, 0, 0)
-        repo_row.setSpacing(10)
+        repo_row.setSpacing(8)
         lbl = QLabel(tr("settings.repo"))
         lbl.setObjectName("fieldLabel")
-        lbl.setFixedWidth(self.FIELD_LABEL_WIDTH)
         self._label_keys.append((lbl, "settings.repo"))
+        self._field_labels.append(lbl)
         repo_row.addWidget(lbl)
         repo_row.addWidget(self.repo_edit, 1)
         updates_layout.addWidget(repo_field)
@@ -565,6 +572,14 @@ class SettingsPage(QWidget):
     def retranslate(self) -> None:
         for label, key in self._label_keys:
             label.setText(tr(key))
+        # Fit field labels to the current language's longest text so the gap
+        # between label and control stays small while controls stay aligned.
+        if self._field_labels:
+            metrics = QFontMetricsF(self.font())
+            longest = max(metrics.horizontalAdvance(label.text()) for label in self._field_labels)
+            label_width = int(longest) + self.FIELD_LABEL_PADDING
+            for label in self._field_labels:
+                label.setFixedWidth(label_width)
         current = self.theme_combo.currentData()
         self.theme_combo.blockSignals(True)
         self.theme_combo.setItemText(0, tr("header.theme.light"))
