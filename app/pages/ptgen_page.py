@@ -92,8 +92,6 @@ class PtgenPage(QWidget):
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(12)
 
-        link_col = QVBoxLayout()
-        link_col.setSpacing(4)
         link_label = QLabel(tr("ptgen.link"))
         link_label.setObjectName("fieldLabel")
         self._label_keys.append((link_label, "ptgen.link", {}))
@@ -103,12 +101,9 @@ class PtgenPage(QWidget):
         self._label_keys.append((self.link_edit, "ptgen.linkPlaceholder", {"placeholder": True}))
         self.link_edit.returnPressed.connect(self._on_generate)
         self.link_edit.textChanged.connect(self._on_link_changed)
-        link_col.addWidget(link_label)
-        link_col.addWidget(self.link_edit)
-        form.addLayout(link_col, 1)
+        form.addWidget(link_label)
+        form.addWidget(self.link_edit, 1)
 
-        source_col = QVBoxLayout()
-        source_col.setSpacing(4)
         source_label = QLabel(tr("ptgen.source"))
         source_label.setObjectName("fieldLabel")
         self._label_keys.append((source_label, "ptgen.source", {}))
@@ -117,9 +112,8 @@ class PtgenPage(QWidget):
         self.source_combo.setFixedWidth(150)
         for key in self.SOURCES:
             self.source_combo.addItem(tr(f"ptgen.source.{key}"), key)
-        source_col.addWidget(source_label)
-        source_col.addWidget(self.source_combo)
-        form.addLayout(source_col)
+        form.addWidget(source_label)
+        form.addWidget(self.source_combo)
 
         self.generate_btn = QPushButton()
         self.generate_btn.setObjectName("primary")

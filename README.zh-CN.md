@@ -96,7 +96,7 @@ python main.py
 
 ## 构建（Windows 单文件版）
 
-产物为 `dist/RipToolkits-v1.2.3-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
+产物为 `dist/RipToolkits-v1.2.4-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^

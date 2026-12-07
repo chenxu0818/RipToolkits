@@ -307,7 +307,18 @@ def _person_line(person: dict, director: bool = False) -> str:
 def _line(label: str, value: str) -> str:
     if not value:
         return ""
-    return f"●\u3000{label}\u3000{value}"
+    return f"○\u3000{label}\u3000{value}"
+
+
+def _join_lines(lines: list[str]) -> str:
+    """Join result lines, dropping empty field rows (e.g. a missing genre).
+
+    Each element is one logical row; an empty element comes from ``_line``
+    when a field is absent and would otherwise render as a blank line. The
+    synopsis is appended as a single element, so its own internal paragraph
+    breaks are preserved.
+    """
+    return "\n".join(row for row in lines if row.strip()).strip()
 
 
 # Labels are pre-spaced to the fixed width used by PT-GEN posts, matching the
@@ -381,16 +392,16 @@ def build_bbcode(data: dict, celebrities: dict, tags: list[str], imdb_id: str = 
         actors = [_clean(p.get("name")) for p in (data.get("actors") or []) if _clean(p.get("name"))]
     if actors:
         # Align continuation lines with the first actor's name rather than
-        # leaving them flush left. The label "●　主　　演　" is two columns
+        # leaving them flush left. The label "○　主　　演　" is two columns
         # per full-width glyph, so 14 half-width spaces match its width.
         indent = " " * 14
         lines.append(_line(L["actor"], ("\n" + indent).join(actors)))
 
     intro = _clean(data.get("intro"))
     if intro:
-        lines.append(f"●\u3000{L['intro']}")
+        lines.append(f"○\u3000{L['intro']}")
         lines.append(intro)
-    return "\n".join(lines).strip()
+    return _join_lines(lines)
 
 
 def _texts(values: Any) -> list[str]:
@@ -458,9 +469,9 @@ def build_imdb_bbcode(data: dict, media_id: str) -> str:
 
     plot = _clean(((data.get("plot") or {}).get("plotText") or {}).get("plainText"))
     if plot:
-        lines.append(f"●\u3000{L['intro']}")
+        lines.append(f"○\u3000{L['intro']}")
         lines.append(plot)
-    return "\n".join(lines).strip()
+    return _join_lines(lines)
 
 
 def generate(text: str, forced: str = "") -> GenResult:
@@ -524,5 +535,5 @@ def generate(text: str, forced: str = "") -> GenResult:
         imdb_rating, imdb_url = _imdb_rating(suggestion)
         lines.append(_line(L["imdb_score"], imdb_rating))
         lines.append(_line(L["imdb_url"], imdb_url or IMDB_TITLE.format(id=source.media_id)))
-        body = "\n".join(lines).strip()
+        body = _join_lines(lines)
     return GenResult("imdb", source.media_id, body, title, IMDB_TITLE.format(id=source.media_id))
