@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -69,9 +69,14 @@ class MainWindow(QMainWindow):
 
         self._build_pages()
         self._connect_signals()
+        self._update_marker = ""
         self.apply_theme(settings.theme)
         self.retranslate()
         self._navigate(0)
+        self.settings_page.updateFound.connect(self._on_update_found)
+        # Defer until the event loop is idle so startup stays instant and the
+        # network check never blocks the first paint.
+        QTimer.singleShot(800, self.settings_page.check_background)
 
     def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
@@ -216,6 +221,16 @@ class MainWindow(QMainWindow):
         self.page_subtitle.setText(subtitle)
         self.page_subtitle.setVisible(bool(subtitle))
 
+    def _on_update_found(self, version: str) -> None:
+        """Badge the Settings navigation entry when a new release is found."""
+        self._update_marker = version
+        self._apply_nav_labels()
+
+    def _apply_nav_labels(self) -> None:
+        for button, page in zip(self.nav_buttons, self.PAGES):
+            marker = " •" if page == "settings" and self._update_marker else ""
+            button.setText(f"  {tr(f'nav.{page}')}{marker}")
+
     def _on_language_changed(self) -> None:
         code = self.language_combo.currentData()
         if not code:
@@ -284,8 +299,7 @@ class MainWindow(QMainWindow):
         self.logo_sub.setText(tr("app.tagline"))
         self._nav_labels[0].setText(tr("nav.section"))
         self._nav_labels[1].setText(tr("nav.sectionSystem"))
-        for button, page in zip(self.nav_buttons, self.PAGES):
-            button.setText(f"  {tr(f'nav.{page}')}")
+        self._apply_nav_labels()
         self.status_text.setText(tr("nav.ready"))
         self.version_label.setText(f"{tr('header.version')} {APP_VERSION_TAG}")
         index = self.stack.currentIndex()

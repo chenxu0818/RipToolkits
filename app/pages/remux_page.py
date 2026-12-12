@@ -49,6 +49,7 @@ from ..core.remux import (
     RemuxTrack,
     chapter_title,
     chapters_to_ffmetadata,
+    cover_mode_for,
     job_chapters,
     output_path_for,
 )
@@ -336,12 +337,15 @@ class RemuxPage(QWidget):
         playlist_layout.addWidget(self.playlist_combo, 1)
         self.playlist_widget.hide()
         io.addWidget(self.playlist_widget)
-        form.addWidget(self._section("remux.input", io_widget))
 
+        # Keep the probe status inside the input section instead of a separate
+        # form row: an empty status label used to sit between Input and Streams
+        # and opened a visibly larger gap than the Streams/Chapters spacing.
         self.probe_status = QLabel()
         self.probe_status.setObjectName("hint")
         self.probe_status.setWordWrap(True)
-        form.addWidget(self.probe_status)
+        io.addWidget(self.probe_status)
+        form.addWidget(self._section("remux.input", io_widget))
 
         # 2. Track table -----------------------------------------------------
         self.track_table = QTableView()
@@ -437,6 +441,36 @@ class RemuxPage(QWidget):
         out = QVBoxLayout(out_widget)
         out.setContentsMargins(0, 0, 0, 0)
         out.setSpacing(6)
+
+        # Row 1: container title and cover image (both optional).
+        self.output_title_edit = QLineEdit()
+        self.output_title_edit.setPlaceholderText(tr("remux.outputTitlePlaceholder"))
+        title_field = self._field("remux.outputTitle", self.output_title_edit)
+        self.cover_edit = QLineEdit()
+        self.cover_edit.setObjectName("formInput")
+        self.cover_edit.setPlaceholderText(tr("remux.coverPlaceholder"))
+        self.cover_edit.setReadOnly(True)
+        self.cover_btn = QPushButton(tr("common.browse"))
+        self.cover_btn.setObjectName("formButton")
+        self.cover_btn.setFixedWidth(68)
+        self.cover_btn.clicked.connect(self._browse_cover)
+        cover_picker = QWidget()
+        cover_picker_layout = QHBoxLayout(cover_picker)
+        cover_picker_layout.setContentsMargins(0, 0, 0, 0)
+        cover_picker_layout.setSpacing(6)
+        cover_picker_layout.addWidget(self.cover_edit, 1)
+        cover_picker_layout.addWidget(self.cover_btn)
+        cover_field = self._field("remux.cover", cover_picker)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(6)
+        title_row.addWidget(title_field, 1)
+        title_row.addWidget(cover_field, 1)
+        out.addLayout(title_row)
+
+        # Row 2: output directory and container format.  The container combo
+        # uses the same fixed width as the chapter name-format combo so the two
+        # fields line up vertically.
         self.output_edit = QLineEdit()
         self.output_edit.setObjectName("formInput")
         self.output_edit.setPlaceholderText(tr("remux.outputPlaceholder"))
@@ -444,10 +478,6 @@ class RemuxPage(QWidget):
         self.output_btn.setObjectName("formButton")
         self.output_btn.setFixedWidth(68)
         self.output_btn.clicked.connect(self._browse_output)
-
-        # Output directory and container format share one row.  The container
-        # combo uses the same fixed width as the chapter name-format combo so
-        # the two fields line up vertically.
         self.container_label = QLabel(tr("remux.container"))
         self._label_keys.append((self.container_label, "remux.container"))
         self.container_combo = NoWheelComboBox()
@@ -459,6 +489,8 @@ class RemuxPage(QWidget):
         index = self.container_combo.findData(DEFAULT_CONTAINER)
         if index >= 0:
             self.container_combo.setCurrentIndex(index)
+        # Container choice governs whether cover art is possible at all.
+        self.container_combo.currentIndexChanged.connect(self._sync_cover_availability)
         out.addLayout(self._row(
             self.output_edit, self.output_btn, self.container_label, self.container_combo))
         form.addWidget(self._section("remux.output", out_widget))
@@ -541,6 +573,33 @@ class RemuxPage(QWidget):
             self.settings.last_output_dir = path
             self.settings.sync()
             self._output_auto_generated = False
+
+    def _browse_cover(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("remux.cover"), self.settings.last_input_dir or self.settings.output_dir,
+            tr("remux.coverFilter"),
+        )
+        if path:
+            self.cover_edit.setText(normalise_path(path))
+
+    def _current_cover_mode(self) -> str:
+        container = str(self.container_combo.currentData() or DEFAULT_CONTAINER)
+        return cover_mode_for(container)
+
+    def _sync_cover_availability(self) -> None:
+        """Enable cover inputs only for containers that can carry cover art.
+
+        Switching to an unsupported container clears any previously chosen
+        image so a stale cover can never be silently embedded.  The
+        placeholder states the exact supported range.
+        """
+        supported = bool(self._current_cover_mode())
+        self.cover_edit.setEnabled(supported and not self._busy)
+        self.cover_btn.setEnabled(supported and not self._busy)
+        if not supported:
+            self.cover_edit.clear()
+        self.cover_edit.setPlaceholderText(tr(
+            "remux.coverPlaceholder" if supported else "remux.coverUnsupported"))
 
     def _sync_auto_output_dir(self) -> None:
         """Follow the first input's folder until the user picks one manually."""
@@ -659,6 +718,10 @@ class RemuxPage(QWidget):
                 playlist_path = playlists[self.playlist_combo.currentIndex()].path
             tracks, chapters, duration, error, resolved = probe_source(
                 path, self.settings.ffprobe, playlist_path)
+            # Cover art is an attached picture (FFprobe disposition
+            # attached_pic=1), not a playable stream.  It must not appear in
+            # the remux track table even though FFprobe labels it "video".
+            tracks = [track for track in tracks if not track.attached_pic]
         item.resolved = resolved
         item.duration = duration
         item.error = error
@@ -860,6 +923,8 @@ class RemuxPage(QWidget):
         chapter_format = str(self.chapter_format_combo.currentData() or DEFAULT_CHAPTER_FORMAT)
         return RemuxJob(
             id=1, inputs=inputs, output_dir=output_dir, container=container,
+            output_title=self.output_title_edit.text().strip(),
+            cover_path=normalise_path(self.cover_edit.text().strip()) if self.cover_edit.text().strip() else "",
             export_chapters=True, chapter_source=chapter_source,
             chapter_input=chapter_input, chapter_file=chapter_file,
             chapter_format=chapter_format,
@@ -885,6 +950,11 @@ class RemuxPage(QWidget):
         output_dir = normalise_path(self.output_edit.text().strip() or self.settings.output_dir)
         self.output_edit.setText(output_dir)
         job = self._make_job()
+        if job.cover_path and not cover_mode_for(job.container):
+            # Defensive: the UI already clears covers for unsupported
+            # containers, but a stale job must never break the mux.
+            job.cover_path = ""
+            self.messageChanged.emit(tr("remux.coverUnsupported"), "warning")
         chapters, duration, error = job_chapters(job)
         if error:
             # Bad chapter file / missing chapter source: warn but continue without chapters.
@@ -952,6 +1022,8 @@ class RemuxPage(QWidget):
                        self.chapter_input_combo, self.chapter_file_btn,
                        self.chapter_format_combo, self.output_btn):
             widget.setEnabled(enabled)
+        self.cover_btn.setEnabled(enabled and bool(self._current_cover_mode()))
+        self.cover_edit.setEnabled(enabled and bool(self._current_cover_mode()))
         self.start_btn.setEnabled(enabled)
         self.abort_btn.setEnabled(not enabled)
 
@@ -969,6 +1041,8 @@ class RemuxPage(QWidget):
         self._sync_auto_output_dir()
         self.probe_status.setText("")
         self.chapter_file_edit.setText("")
+        self.output_title_edit.setText("")
+        self.cover_edit.setText("")
         index = self.chapter_source_combo.findData("input")
         if index >= 0:
             self.chapter_source_combo.setCurrentIndex(index)
@@ -981,6 +1055,7 @@ class RemuxPage(QWidget):
         self._sync_chapter_visibility()
         self._fill_track_table()
         self._refresh_chapter_sources()
+        self._sync_cover_availability()
         self.progress_bar.setValue(0)
         self.status_label.setText("")
 
@@ -991,12 +1066,15 @@ class RemuxPage(QWidget):
         for check, key in self._check_keys:
             check.setText(tr(key))
         self.output_edit.setPlaceholderText(tr("remux.outputPlaceholder"))
+        self.output_title_edit.setPlaceholderText(tr("remux.outputTitlePlaceholder"))
+        self.cover_edit.setPlaceholderText(tr("remux.coverPlaceholder"))
         self.chapter_file_edit.setPlaceholderText(tr("remux.chapter.filePlaceholder"))
         self.add_files_btn.setText(tr("remux.addFiles"))
         self.remove_input_btn.setText(tr("remux.removeInput"))
         self.move_up_btn.setText(tr("common.up"))
         self.move_down_btn.setText(tr("common.down"))
         self.output_btn.setText(tr("common.browse"))
+        self.cover_btn.setText(tr("common.browse"))
         self.chapter_file_btn.setText(tr("common.browse"))
         if hasattr(self, "_chapter_toggle"):
             self._chapter_toggle.setText(tr(
@@ -1035,6 +1113,7 @@ class RemuxPage(QWidget):
         self._set_probe_status()
         self._fill_track_table()
         self._sync_chapter_visibility()
+        self._sync_cover_availability()
         self._refresh_chapters()
 
     def apply_theme(self, theme: str) -> None:

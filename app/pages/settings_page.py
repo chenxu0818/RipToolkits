@@ -231,6 +231,7 @@ class _NoWheelSpinBox(NoWheelSpinBox):
 class SettingsPage(QWidget):
     languageChanged = Signal(str)
     themeChanged = Signal(str)
+    updateFound = Signal(str)  # version tag discovered by the silent startup check
 
     def __init__(self, settings, theme: str, parent=None):
         super().__init__(parent)
@@ -239,7 +240,9 @@ class SettingsPage(QWidget):
         self._label_keys: list[tuple[QLabel, str]] = []
         self._field_labels: list[QLabel] = []
         self._checker: UpdateChecker | None = None
+        self._bg_checker: UpdateChecker | None = None
         self._downloader: UpdateDownloader | None = None
+        self._update_version: str = ""
         self._build_ui()
         self._load_values()
         self.retranslate()
@@ -493,6 +496,33 @@ class SettingsPage(QWidget):
         removed = cleanup_old_logs(days)
         log_runtime("settings.logRetention.changed", days=days, logs_removed=removed)
 
+    def check_background(self) -> None:
+        """Silently check for a newer release at startup.
+
+        Only the ``found`` signal is handled: an up-to-date result, a network
+        failure or a TLS problem produces no UI feedback at all. When a newer
+        release exists the Updates section is annotated and ``updateFound`` is
+        emitted so the main window can badge the Settings menu entry. The
+        check never opens a dialog or interrupts what the user is doing.
+        """
+        if self._update_version:
+            return
+        if (self._checker is not None and self._checker.isRunning()) or \
+           (self._bg_checker is not None and self._bg_checker.isRunning()):
+            return
+        self._bg_checker = UpdateChecker(self.settings.repo_url, self)
+        self._bg_checker.found.connect(self._on_background_found)
+        log_runtime("settings.update.background", repo=self.settings.repo_url)
+        self._bg_checker.start()
+
+    def _on_background_found(self, version: str, url: str, asset_name: str) -> None:
+        self._update_version = version
+        self.update_status.setText(tr("settings.updateAvailable", version=version))
+        self.update_status.setStyleSheet(
+            f"color: {self.colors.get('warning', '#d99a2b')};")
+        self.updateFound.emit(version)
+        log_runtime("settings.update.backgroundFound", version=version)
+
     def _check_updates(self) -> None:
         if self._checker is not None and self._checker.isRunning():
             return
@@ -586,6 +616,9 @@ class SettingsPage(QWidget):
         self.theme_combo.blockSignals(False)
         self.output_btn.setText(tr("common.browse"))
         self.check_btn.setText(tr("settings.checkUpdates"))
+        if self._update_version:
+            self.update_status.setText(
+                tr("settings.updateAvailable", version=self._update_version))
         self.about_text.setText(tr("settings.aboutText"))
         self.ffmpeg_version_label.setText(
             tr(

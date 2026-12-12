@@ -48,6 +48,23 @@ CONTAINERS = {
 }
 DEFAULT_CONTAINER = "mkv"
 
+# Cover-art support, single source of truth shared by the remux command builder
+# and the UI.  MKV stores the image as a generic attachment (``-attach``);
+# MP4 accepts the standard attached-picture stream (MJPEG).  MOV's muxer drops
+# the attached_pic stream on write (FFmpeg reports it but ffprobe reads it
+# back missing), and MPEG-TS / M2TS have no cover mechanism at all -- asking
+# them to attach a stream fails the whole mux.  All three are excluded here.
+COVER_CONTAINERS = {
+    "mkv": "attach",
+    "mp4": "attached_pic",
+}
+
+
+def cover_mode_for(container: str) -> str:
+    """Return the cover mechanism for ``container`` or "" when unsupported."""
+    return COVER_CONTAINERS.get(container, "")
+
+
 # Chapter name formats. ``<NUM:2>`` is replaced by a zero-padded chapter index.
 CHAPTER_FORMATS = {
     "chapter": "Chapter {num:02d}",
@@ -100,6 +117,12 @@ class RemuxTrack:
 
     @property
     def label(self) -> str:
+        """Description shown in the track table.
+
+        The source title has its own column, so it is deliberately left out
+        here; appending it made the description column overflow for streams
+        with long titles.
+        """
         parts = [self.description or self.codec]
         if self.language:
             parts.append(self.language.upper())
@@ -107,8 +130,6 @@ class RemuxTrack:
             parts.append(f"{self.channels}ch")
         if self.forced:
             parts.append("forced")
-        if self.title:
-            parts.append(self.title)
         return " | ".join(parts)
 
     def to_dict(self) -> dict:
@@ -184,6 +205,8 @@ class RemuxJob:
     inputs: list[RemuxInput] = field(default_factory=list)
     output_dir: str = ""
     output: str = ""                 # full destination file path
+    output_title: str = ""           # container-level title metadata
+    cover_path: str = ""             # cover image embedded as an attachment
     container: str = DEFAULT_CONTAINER
     export_chapters: bool = True
     # Chapter source: "input" = chapters probed from a selected input,
@@ -228,6 +251,7 @@ class RemuxJob:
             "id": self.id,
             "inputs": [item.to_dict() for item in self.inputs],
             "output_dir": self.output_dir, "output": self.output,
+            "output_title": self.output_title, "cover_path": self.cover_path,
             "container": self.container,
             "export_chapters": self.export_chapters,
             "chapter_source": self.chapter_source,
@@ -249,6 +273,8 @@ class RemuxJob:
             inputs=[RemuxInput.from_dict(i) for i in data.get("inputs", []) if isinstance(i, dict)],
             output_dir=str(data.get("output_dir", "")),
             output=str(data.get("output", "")),
+            output_title=str(data.get("output_title", "") or ""),
+            cover_path=str(data.get("cover_path", "") or ""),
             container=container,
             export_chapters=bool(data.get("export_chapters", True)),
             chapter_source=str(data.get("chapter_source", "input")),
@@ -513,6 +539,16 @@ def build_args(job: RemuxJob, ffmpeg: str, output: str,
         chapter_input = len(job.inputs)
         args += ["-i", chapter_meta_path]
 
+    # MP4 cover art is a real attached-picture video stream, so the image
+    # must be added as an extra input and mapped.  MKV attachments stay out of
+    # the stream list (-attach is an output option).
+    cover_mode = cover_mode_for(job.container)
+    cover_input = -1
+    if (cover_mode == "attached_pic" and job.cover_path
+            and Path(job.cover_path).is_file()):
+        cover_input = len(job.inputs) + (1 if chapter_input >= 0 else 0)
+        args += ["-i", job.cover_path]
+
     selected = job.selected_tracks
     # Container-less elementary streams (demux output) have no disposition
     # flags at all, so every track reports default=False. Without any default
@@ -532,6 +568,14 @@ def build_args(job: RemuxJob, ffmpeg: str, output: str,
 
     for track in selected:
         args += ["-map", f"{track.source}:{track.index}"]
+
+    # MP4/MOV cover: map the image as a video stream, then flag it as an
+    # attached picture below.  It is appended after all real tracks so it does
+    # not disturb per-stream metadata indices.
+    cover_v_index = -1
+    if cover_input >= 0:
+        cover_v_index = len([t for t in selected if t.kind == "video"])
+        args += ["-map", f"{cover_input}:v:0"]
 
     counters = {"video": 0, "audio": 0, "subtitle": 0, "other": 0}
     # Container-less elementary streams (e.g. .264 / .h264 exported by the
@@ -581,12 +625,32 @@ def build_args(job: RemuxJob, ffmpeg: str, output: str,
         # actually carries them.
         chapter_source = next((i for i, item in enumerate(job.inputs) if item.chapters), 0)
         args += ["-map_chapters", str(chapter_source), "-map_metadata", "0"]
+    # Container-level title. -map_metadata 0 copies the source title first,
+    # so the explicit -metadata title must come after it to win.
+    if job.output_title:
+        args += ["-metadata", f"title={job.output_title}"]
+
     args += ["-c", "copy"]
     # MP4/MOV need text subtitles re-wrapped as mov_text; other containers keep
     # the original subtitle codec via plain stream copy.
     if job.container in ("mp4", "mov"):
         if any(t.kind == "subtitle" and t.codec in _TEXT_SUBTITLES for t in selected):
             args += ["-c:s", "mov_text"]
+
+    # Cover art, mechanism chosen by container (see COVER_CONTAINERS):
+    #  * MKV: a generic attachment (-attach, output option).
+    #  * MP4/MOV: an MJPEG video stream flagged attached_pic.  Stream copy
+    #    cannot re-wrap a PNG/JPEG still into the mjpeg codec MP4 expects, so
+    #    that one stream is transcoded while everything else stays copied.
+    #  * MPEG-TS/M2TS: no cover mechanism -- excluded by cover_mode_for().
+    if cover_mode == "attach" and job.cover_path and Path(job.cover_path).is_file():
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".webp": "image/webp", ".bmp": "image/bmp"}.get(
+                    Path(job.cover_path).suffix.lower(), "image/jpeg")
+        args += ["-attach", job.cover_path, "-metadata:s:t:0", f"mimetype={mime}"]
+    elif cover_input >= 0 and cover_v_index >= 0:
+        args += [f"-c:v:{cover_v_index}", "mjpeg",
+                 f"-disposition:v:{cover_v_index}", "attached_pic"]
     # Do NOT add -avoid_negative_ts make_zero here.  Rebuilt raw video starts
     # with a negative DTS (B-frame reordering) but PTS=0; make_zero shifts every
     # stream forward to PTS=0.08, inflating a 21:38 clip to 21:39.  MKV/TS/MP4

@@ -124,6 +124,7 @@ class Track:
     selected: bool = False
     fps: float = 0.0                        # average frame rate (video only)
     raw: bool = False                       # container-less elementary stream
+    attached_pic: bool = False              # FFprobe disposition: cover art, not a playable track
 
     @property
     def muxer(self) -> str:
@@ -159,6 +160,7 @@ class Track:
             "sample_rate": self.sample_rate, "width": self.width,
             "height": self.height, "bit_rate": self.bit_rate,
             "selected": self.selected, "fps": self.fps, "raw": self.raw,
+            "attached_pic": self.attached_pic,
         }
 
     @classmethod
@@ -571,6 +573,7 @@ def probe_tracks(path: str, ffprobe: str) -> tuple[list[Track], list[Chapter], f
             selected=kind == "video" or bool(disp.get("default", 0)),
             fps=_frame_rate(stream.get("avg_frame_rate")) if kind == "video" else 0.0,
             raw=raw_stream and kind == "video",
+            attached_pic=bool(disp.get("attached_pic", 0)),
         ))
 
     chapters = []
