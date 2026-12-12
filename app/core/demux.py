@@ -87,12 +87,19 @@ _RAW_VIDEO_FORMATS = {
 
 
 def _frame_rate(value) -> float:
-    """Parse an FFprobe ``num/den`` rational into frames per second."""
+    """Parse an FFprobe ``num/den`` rational into frames per second.
+
+    FFprobe reports ``0/0`` for streams without a clock (audio, subtitles and
+    attached-picture video tracks such as cover art).  A non-empty denominator
+    string ``"0"`` must not be treated as "no denominator" -- dividing by it
+    raises ZeroDivisionError and used to abort probing the whole file.
+    """
     try:
         num, _, den = str(value).partition("/")
-        result = float(num) / float(den) if den else float(num)
+        denominator = float(den)
+        result = float(num) / denominator if denominator else float(num)
         return result if result > 0 else 0.0
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, ZeroDivisionError):
         return 0.0
 
 
@@ -514,6 +521,7 @@ def probe_tracks(path: str, ffprobe: str) -> tuple[list[Track], list[Chapter], f
     try:
         result = subprocess.run(
             args, capture_output=True, text=True, timeout=30,
+            encoding="utf-8", errors="replace",
             **_hidden_console_kwargs(),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -521,9 +529,16 @@ def probe_tracks(path: str, ffprobe: str) -> tuple[list[Track], list[Chapter], f
     if result.returncode != 0:
         detail = (result.stderr or "").strip().splitlines()
         return [], [], 0.0, detail[-1] if detail else "Probe failed"
+    # Guard against a missing/None stdout.  In a windowed frozen build a
+    # subprocess can occasionally return without captured output; feeding that
+    # to json.loads raises TypeError ("... not NoneType") and used to escape
+    # the probe as an unhandled exception.  Treat it as a clean probe error.
+    stdout = result.stdout
+    if not isinstance(stdout, str) or not stdout.strip():
+        return [], [], 0.0, "FFprobe returned no output"
     try:
-        data = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
+        data = json.loads(stdout)
+    except (json.JSONDecodeError, TypeError) as exc:
         return [], [], 0.0, str(exc)
 
     format_name = str((data.get("format") or {}).get("format_name", "") or "")

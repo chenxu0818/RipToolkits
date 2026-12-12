@@ -549,7 +549,7 @@ def probe_frames(path: str, ffprobe: str, duration: float = 0.0, demuxer: str = 
                     rate = float(num) / float(den)
                     if rate > 0:
                         fps = rate
-                except ValueError:
+                except (ValueError, ZeroDivisionError):
                     pass
             else:
                 try:
@@ -594,7 +594,7 @@ def probe_vspipe(path: str, vspipe: str) -> tuple[float, int]:
                     rate = float(num) / float(den or 1)
                     if rate > 0:
                         fps = rate
-                except ValueError:
+                except (ValueError, ZeroDivisionError):
                     pass
         duration = frames / fps if frames > 0 and fps > 0 else 0.0
         return duration, frames

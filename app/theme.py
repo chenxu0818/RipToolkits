@@ -135,6 +135,12 @@ QPushButton#primary {
 }
 QPushButton#primary:hover { background: $accent_hover; border-color: $accent_hover; }
 QPushButton#primary:disabled { background: $border; color: $text_faint; border-color: $border; }
+QPushButton#primaryStart {
+    background: $accent; color: $accent_text; border: 1px solid $accent;
+    font-weight: 700; padding: 9px 8px;
+}
+QPushButton#primaryStart:hover { background: $accent_hover; border-color: $accent_hover; }
+QPushButton#primaryStart:disabled { background: $border; color: $text_faint; border-color: $border; }
 QPushButton#nav {
     background: transparent; border: none; border-radius: 9px;
     text-align: left; padding: 10px 12px; font-size: 13px; font-weight: 600; color: $text_dim;

@@ -320,10 +320,6 @@ class SettingsPage(QWidget):
             self._field("settings.language", self.language_combo),
             self._field("settings.theme", self.theme_combo),
         ))
-        hint = QLabel(tr("settings.languageHint"))
-        hint.setObjectName("hint")
-        self._label_keys.append((hint, "settings.languageHint"))
-        general_layout.addWidget(hint)
         layout.addWidget(self._section("settings.general", general))
 
         # Output ------------------------------------------------------------

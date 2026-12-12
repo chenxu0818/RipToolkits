@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import platform
 import sys
+import traceback
 
 from PySide6.QtCore import QProcess, Qt
 from PySide6.QtGui import QIcon
@@ -70,11 +71,15 @@ def _install_exception_hook() -> None:
     previous_hook = sys.excepthook
 
     def hook(exc_type, exc_value, exc_tb) -> None:
+        # Record the stack so windowed builds (which have no console) still
+        # leave enough context to locate an unhandled exception later.
+        stack = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
         log_runtime(
             "app.exception",
             level="ERROR",
             type=getattr(exc_type, "__name__", str(exc_type)),
             message=exc_value,
+            traceback=stack,
         )
         previous_hook(exc_type, exc_value, exc_tb)
 

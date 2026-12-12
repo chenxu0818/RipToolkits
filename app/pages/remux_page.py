@@ -59,6 +59,10 @@ from ..settings import log_dir, normalise_path
 from ..theme import ICONS, build_stylesheet, palette, svg_icon
 from ..widgets import NoWheelComboBox, show_warning
 
+# Shared fixed width for the container-format and chapter-name-format combos,
+# so the two fields line up when stacked in their respective sections.
+CHAPTER_FORMAT_WIDTH = 160
+
 
 class PathDelegate(QStyledItemDelegate):
     """Elide long paths on the right so the drive/root stays visible."""
@@ -79,6 +83,28 @@ class PathDelegate(QStyledItemDelegate):
         painter.drawText(rect, int(opt.displayAlignment),
                          opt.fontMetrics.elidedText(text, Qt.ElideRight, max(1, rect.width())))
         painter.restore()
+
+
+class CenteredCheckDelegate(QStyledItemDelegate):
+    """Draw checkable cells with the check box centred horizontally.
+
+    Qt's default item view draws the check indicator flush left even when the
+    item's text alignment is centred.  This delegate redirects only checkable,
+    non-editable cells (Default / Forced / Use) and leaves every other column
+    to the normal delegate.
+    """
+
+    def paint(self, painter, option, index) -> None:
+        flags = index.flags()
+        if not (flags & Qt.ItemIsUserCheckable):
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.displayAlignment = Qt.AlignCenter
+        widget = opt.widget or self.parent()
+        style = widget.style() if widget else QApplication.style()
+        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, widget)
 
 
 class LanguageDelegate(QStyledItemDelegate):
@@ -325,14 +351,19 @@ class RemuxPage(QWidget):
         self.track_table.setAlternatingRowColors(True)
         self.track_table.setShowGrid(True)
         self.track_table.verticalHeader().hide()
-        # desc is the Stretch column, so +20 (src) and +40 (language) are
-        # absorbed by it: 40+20=60, 84+40=124, 210-60=150. Other columns stay.
-        widths = {"no": 36, "src": 60, "type": 64, "desc": 150,
-                  "language": 124, "title": 150, "default": 56, "forced": 56, "select": 52}
+        # desc is the Stretch column. The three check columns are +10px each
+        # and fixed: 56->66, 56->66, 52->62. desc shrinks by 30px: 150->120.
+        # Other columns stay unchanged.
+        widths = {"no": 36, "src": 60, "type": 64, "desc": 120,
+                  "language": 124, "title": 150, "default": 66, "forced": 66, "select": 62}
         for column, key in enumerate(self.TRACK_COLUMNS):
             self.track_table.setColumnWidth(column, widths[key])
         track_header = self.track_table.horizontalHeader()
         track_header.setSectionResizeMode(self.TRACK_COLUMNS.index("desc"), QHeaderView.Stretch)
+        for key in ("default", "forced", "select"):
+            column = self.TRACK_COLUMNS.index(key)
+            track_header.setSectionResizeMode(column, QHeaderView.Fixed)
+            self.track_table.setItemDelegateForColumn(column, CenteredCheckDelegate(self))
         self.track_table.setItemDelegateForColumn(
             self.TRACK_COLUMNS.index("language"), LanguageDelegate(self))
         self.track_table.setMinimumHeight(220)
@@ -376,6 +407,7 @@ class RemuxPage(QWidget):
         self._label_keys.append((self.chapter_format_label, "remux.chapter.nameFormat"))
         self.chapter_format_combo = NoWheelComboBox()
         self.chapter_format_combo.setObjectName("formInput")
+        self.chapter_format_combo.setFixedWidth(CHAPTER_FORMAT_WIDTH)
         for key in self.CHAPTER_FORMAT_KEYS:
             self.chapter_format_combo.addItem(tr(f"remux.chapter.format.{key}"), key)
         index = self.chapter_format_combo.findData(DEFAULT_CHAPTER_FORMAT)
@@ -412,24 +444,23 @@ class RemuxPage(QWidget):
         self.output_btn.setObjectName("formButton")
         self.output_btn.setFixedWidth(68)
         self.output_btn.clicked.connect(self._browse_output)
-        out.addLayout(self._row(self.output_edit, self.output_btn))
 
-        container_row = QHBoxLayout()
-        container_row.setContentsMargins(0, 0, 0, 0)
-        container_row.setSpacing(6)
+        # Output directory and container format share one row.  The container
+        # combo uses the same fixed width as the chapter name-format combo so
+        # the two fields line up vertically.
         self.container_label = QLabel(tr("remux.container"))
         self._label_keys.append((self.container_label, "remux.container"))
         self.container_combo = NoWheelComboBox()
         self.container_combo.setObjectName("formInput")
         self.container_combo.setFixedHeight(28)
+        self.container_combo.setFixedWidth(CHAPTER_FORMAT_WIDTH)
         for key, label in self.CONTAINER_LABELS:
             self.container_combo.addItem(label, key)
         index = self.container_combo.findData(DEFAULT_CONTAINER)
         if index >= 0:
             self.container_combo.setCurrentIndex(index)
-        container_row.addWidget(self.container_label)
-        container_row.addWidget(self.container_combo, 1)
-        out.addLayout(container_row)
+        out.addLayout(self._row(
+            self.output_edit, self.output_btn, self.container_label, self.container_combo))
         form.addWidget(self._section("remux.output", out_widget))
 
         # 5. Start -----------------------------------------------------------
@@ -437,9 +468,12 @@ class RemuxPage(QWidget):
         actions.setContentsMargins(0, 2, 0, 0)
         actions.setSpacing(10)
         self.start_btn = QPushButton(tr("remux.start"))
-        self.start_btn.setObjectName("primary")
+        # Dedicated object name trims the generic #primary horizontal padding,
+        # which otherwise clips the longer English label "Start Remux" even
+        # though the button itself is wide enough.
+        self.start_btn.setObjectName("primaryStart")
         self.start_btn.setIcon(svg_icon(ICONS["play"], self.colors["accent_text"], 16))
-        self.start_btn.setFixedWidth(120)
+        self.start_btn.setFixedWidth(128)
         self.start_btn.clicked.connect(self._on_start)
         self.abort_btn = QPushButton(tr("common.abort"))
         self.abort_btn.setObjectName("formButton")
@@ -755,7 +789,12 @@ class RemuxPage(QWidget):
         current = self.chapter_input_combo.currentData()
         self.chapter_input_combo.blockSignals(True)
         self.chapter_input_combo.clear()
+        # Only inputs that actually carry chapters are selectable.  The item
+        # data stays the real index into self._inputs so _make_job / job_chapters
+        # still resolve the correct source.
         for index, item in enumerate(self._inputs):
+            if not item.chapters:
+                continue
             label = f"{index + 1}: {Path(item.path).name} ({len(item.chapters)})"
             self.chapter_input_combo.addItem(label, index)
         if current is not None:
