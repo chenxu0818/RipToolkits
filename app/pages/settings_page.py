@@ -41,6 +41,7 @@ from ..version import (
     APP_VERSION,
     APP_VERSION_TAG,
     BUNDLED_FFMPEG_VERSION,
+    BUNDLED_MKVTOOLNIX_VERSION,
     BUNDLED_X264_VERSION,
     BUNDLED_X265_VERSION,
 )
@@ -418,6 +419,7 @@ class SettingsPage(QWidget):
             tr(
                 "settings.ffmpegVersion",
                 ffmpeg=BUNDLED_FFMPEG_VERSION,
+                mkvmerge=BUNDLED_MKVTOOLNIX_VERSION,
                 x264=BUNDLED_X264_VERSION,
                 x265=BUNDLED_X265_VERSION,
             )
@@ -593,6 +595,7 @@ class SettingsPage(QWidget):
             tr(
                 "settings.ffmpegVersion",
                 ffmpeg=BUNDLED_FFMPEG_VERSION,
+                mkvmerge=BUNDLED_MKVTOOLNIX_VERSION,
                 x264=BUNDLED_X264_VERSION,
                 x265=BUNDLED_X265_VERSION,
             )

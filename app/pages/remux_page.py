@@ -127,7 +127,7 @@ class RemuxPage(QWidget):
     def __init__(self, settings, theme: str, parent=None):
         super().__init__(parent)
         self.settings = settings
-        self.runner = RemuxRunner(settings.ffmpeg, self)
+        self.runner = RemuxRunner(settings.ffmpeg, settings.mkvmerge, self)
         self.colors = palette(theme)
         self._theme = theme
         self._label_keys: list[tuple[QLabel, str]] = []
@@ -141,6 +141,7 @@ class RemuxPage(QWidget):
         self._probe_timer.setInterval(350)
         self._probe_timer.timeout.connect(self._probe_current)
         self._chapter_meta_file = ""
+        self._output_auto_generated = True
         self._busy = False
         self.setAcceptDrops(True)
         self._build_ui()
@@ -164,7 +165,7 @@ class RemuxPage(QWidget):
         layout.addWidget(widget, 1)
         return wrapper
 
-    def _section(self, key: str, content: QWidget) -> QFrame:
+    def _section(self, key: str, content: QWidget, collapsible: bool = False) -> QFrame:
         frame = QFrame()
         frame.setObjectName("formSection")
         layout = QVBoxLayout(frame)
@@ -173,9 +174,30 @@ class RemuxPage(QWidget):
         label = QLabel(tr(key))
         label.setObjectName("sectionTitle")
         self._label_keys.append((label, key))
-        layout.addWidget(label)
+        if collapsible:
+            header = QHBoxLayout()
+            header.setContentsMargins(0, 0, 0, 0)
+            header.setSpacing(6)
+            header.addWidget(label)
+            header.addStretch(1)
+            toggle = QPushButton(tr("remux.chapter.expand"))
+            toggle.setObjectName("formButton")
+            toggle.setFixedWidth(62)
+            toggle.setCheckable(True)
+            toggle.setChecked(False)
+            toggle.clicked.connect(lambda checked: self._set_chapter_expanded(checked, content, toggle))
+            header.addWidget(toggle)
+            layout.addLayout(header)
+            self._chapter_toggle = toggle
+            content.hide()
+        else:
+            layout.addWidget(label)
         layout.addWidget(content)
         return frame
+
+    def _set_chapter_expanded(self, expanded: bool, content: QWidget, toggle: QPushButton) -> None:
+        content.setVisible(expanded)
+        toggle.setText(tr("remux.chapter.collapse" if expanded else "remux.chapter.expand"))
 
     def _row(self, *widgets) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -209,8 +231,9 @@ class RemuxPage(QWidget):
         io.setContentsMargins(0, 0, 0, 0)
         io.setSpacing(6)
         self.input_list = QListWidget()
+        self.input_list.setObjectName("formInputList")
         self.input_list.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.input_list.setMaximumHeight(100)
+        self.input_list.setAlternatingRowColors(True)
         self.input_list.currentRowChanged.connect(self._on_input_selected)
         io.addWidget(self.input_list)
 
@@ -336,7 +359,7 @@ class RemuxPage(QWidget):
         self.chapter_status.setObjectName("hint")
         self.chapter_status.setWordWrap(True)
         chapter_layout.addWidget(self.chapter_status)
-        form.addWidget(self._section("remux.chapters", chapter_widget))
+        form.addWidget(self._section("remux.chapters", chapter_widget, collapsible=True))
 
         # 4. Output ----------------------------------------------------------
         out_widget = QWidget()
@@ -396,6 +419,11 @@ class RemuxPage(QWidget):
         actions.addWidget(self.status_label)
         actions.addStretch(1)
         form.addLayout(actions)
+        # Absorb any spare vertical space at the bottom so sections keep their
+        # natural height. Without this, collapsing the chapters section makes
+        # the scroll area stretch the input section and open a large gap above
+        # the file buttons.
+        form.addStretch(1)
 
         scroll.setWidget(card)
         root.addWidget(scroll)
@@ -439,6 +467,14 @@ class RemuxPage(QWidget):
             self.output_edit.setText(path)
             self.settings.last_output_dir = path
             self.settings.sync()
+            self._output_auto_generated = False
+
+    def _sync_auto_output_dir(self) -> None:
+        """Follow the first input's folder until the user picks one manually."""
+        if not self._output_auto_generated:
+            return
+        target = str(Path(self._inputs[0].path).parent) if self._inputs else self.settings.output_dir
+        self.output_edit.setText(target)
 
     def _browse_chapter_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -465,6 +501,7 @@ class RemuxPage(QWidget):
         self._reindex_tracks()
         if self._inputs:
             self.input_list.setCurrentRow(len(self._inputs) - 1)
+        self._sync_auto_output_dir()
         self._refresh_chapter_sources()
 
     def _remove_input(self) -> None:
@@ -479,6 +516,7 @@ class RemuxPage(QWidget):
         self._refresh_input_list()
         self._reindex_tracks()
         self.input_list.setCurrentRow(min(row, len(self._inputs) - 1))
+        self._sync_auto_output_dir()
         self._refresh_chapter_sources()
 
     def _move_input(self, delta: int) -> None:
@@ -491,6 +529,7 @@ class RemuxPage(QWidget):
         self._refresh_input_list()
         self._reindex_tracks()
         self.input_list.setCurrentRow(target)
+        self._sync_auto_output_dir()
         self._refresh_chapter_sources()
 
     def _refresh_input_list(self) -> None:
@@ -499,6 +538,12 @@ class RemuxPage(QWidget):
         for index, item in enumerate(self._inputs, 1):
             self.input_list.addItem(f"{index}: {item.path}")
         self.input_list.blockSignals(False)
+        # Grow with the number of inputs instead of leaving a fixed-height
+        # empty area (and horizontal scroll bar) below the last row.
+        rows = max(1, len(self._inputs))
+        row_height = self.input_list.fontMetrics().height() + 8
+        height = min(160, rows * row_height + 8)
+        self.input_list.setFixedHeight(height)
 
     def _on_input_selected(self, row: int) -> None:
         if not 0 <= row < len(self._inputs):
@@ -638,7 +683,22 @@ class RemuxPage(QWidget):
         if key == "select":
             track.selected = item.checkState() == Qt.Checked
         elif key == "default":
-            track.out_default = item.checkState() == Qt.Checked
+            checked = item.checkState() == Qt.Checked
+            track.out_default = checked
+            # Only one default track per stream type. Multiple default audio
+            # tracks confuse players (some stay silent instead of picking one).
+            if checked:
+                self._filling_tracks = True
+                model = self.track_table.model()
+                for other in self._table_tracks:
+                    if other is track or other.kind != track.kind:
+                        continue
+                    other.out_default = False
+                    row_other = self._table_tracks.index(other)
+                    cell = model.item(row_other, self.TRACK_COLUMNS.index("default"))
+                    if cell is not None:
+                        cell.setCheckState(Qt.Unchecked)
+                self._filling_tracks = False
         elif key == "forced":
             track.out_forced = item.checkState() == Qt.Checked
         elif key == "language":
@@ -822,7 +882,8 @@ class RemuxPage(QWidget):
         self.input_list.clear()
         self.playlist_combo.clear()
         self.playlist_widget.hide()
-        self.output_edit.setText(self.settings.output_dir)
+        self._output_auto_generated = True
+        self._sync_auto_output_dir()
         self.probe_status.setText("")
         self.chapter_file_edit.setText("")
         index = self.chapter_source_combo.findData("input")
@@ -854,6 +915,10 @@ class RemuxPage(QWidget):
         self.move_down_btn.setText(tr("common.down"))
         self.output_btn.setText(tr("common.browse"))
         self.chapter_file_btn.setText(tr("common.browse"))
+        if hasattr(self, "_chapter_toggle"):
+            self._chapter_toggle.setText(tr(
+                "remux.chapter.collapse" if self._chapter_toggle.isChecked()
+                else "remux.chapter.expand"))
         self.start_btn.setText(tr("remux.start"))
         self.abort_btn.setText(tr("common.abort"))
 

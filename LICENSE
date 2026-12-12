@@ -672,3 +672,25 @@ may consider it more useful to permit linking proprietary applications with
 the library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
+
+-------------------------------------------------------------------------------
+RipToolkits third-party notices (not part of the GNU GPL v3 text above)
+-------------------------------------------------------------------------------
+
+RipToolkits itself is distributed under the GNU GPL v3 (license text above).
+This binary distribution also includes the following third-party executables:
+
+- FFmpeg 9.1 (gyan.dev GPL build) -- GPL v3 or later.
+  Source: https://ffmpeg.org/download.html
+- x264 r3222 -- GPL v2 or later.
+  Source: https://code.videolan.org/videolan/x264
+- x265 4.3+171 -- GPL v2 (a commercial license is also available).
+  Source: https://github.com/Multicorewareinc/x265
+- mkvmerge 104.0 from MKVToolNix -- GPL v2.
+  Source: https://gitlab.com/mbunkus/mkvtoolnix
+  Official site: https://mkvtoolnix.download/
+
+mkvmerge is used only as a separate helper process to rebuild timestamps for
+bare video elementary streams during remuxing. The bundled binary is copied
+unmodified from upstream. The corresponding source code for each bundled
+component remains available from the upstream URLs listed above.

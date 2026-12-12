@@ -90,17 +90,19 @@ pip install -r requirements.txt
 python main.py
 ```
 
-源码运行时会优先使用 `resources/ffmpeg/`（ffmpeg、ffprobe）与 `resources/encoder/`（x264、x265）下的内置工具；若目录中没有，则使用 PATH 中的同名命令。
+源码运行时会优先使用 `resources/ffmpeg/`（ffmpeg、ffprobe）、`resources/encoder/`（x264、x265）与 `resources/mkvtoolnix/`（mkvmerge）下的内置工具；若目录中没有，则使用 PATH 中的同名命令。
 
 > 仓库未收录 `ffmpeg.exe` / `ffprobe.exe`：单个文件约 110 MB，超过 GitHub 单文件 100 MB 上限。若要从源码构建，请自行下载 [gyan.dev FFmpeg 9.1 essentials](https://www.gyan.dev/ffmpeg/builds/)（GPLv3），解压后将两个 exe 放入 `resources/ffmpeg/`；发布的单文件 EXE 已内置这两个工具，无需额外操作。
 
+> `mkvmerge.exe` 来自 [MKVToolNix 104.0](https://mkvtoolnix.download/)（GPLv2），已放入 `resources/mkvtoolnix/` 并随单文件 EXE 分发；源码：<https://gitlab.com/mbunkus/mkvtoolnix>。
+
 ## 构建（Windows 单文件版）
 
-产物为 `dist/RipToolkits-v1.3.0-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
+产物为 `dist/RipToolkits-v1.3.1-win-x64.exe`（版本号取自 `app/version.py`，架构为 Windows x64）。单文件版每次启动会自解压内置工具，启动略慢。
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.1.1-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.3.1-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^
@@ -109,6 +111,7 @@ python -m PyInstaller --clean --noconfirm --onefile --windowed ^
   --add-data "resources/cacert.pem;resources" ^
   --add-binary "resources/ffmpeg/ffmpeg.exe;resources/ffmpeg" ^
   --add-binary "resources/ffmpeg/ffprobe.exe;resources/ffmpeg" ^
+  --add-binary "resources/mkvtoolnix/mkvmerge.exe;resources/mkvtoolnix" ^
   --add-binary "resources/encoder/x264.exe;resources/encoder" ^
   --add-binary "resources/encoder/x265.exe;resources/encoder" ^
   --add-binary "resources/encoder/libx265_main12.dll;resources/encoder" main.py
@@ -118,7 +121,7 @@ python -m PyInstaller --clean --noconfirm --onefile --windowed ^
 
 本项目采用 **GPLv3** 许可，详见仓库根目录的 `LICENSE` 文件。
 
-> 内置 FFmpeg 9.1 essentials build 采用 GPLv3 许可；x264（GPLv2+）与 x265（GPLv2+）同样为 GPL 许可，随 EXE 分发时请遵守相应许可证要求。
+> 内置 FFmpeg 9.1 essentials build 采用 GPLv3 许可；x264（GPLv2+）、x265（GPLv2+）与随附的 MKVToolNix 104.0 `mkvmerge`（GPLv2）同样为 GPL 许可。详见 `LICENSE` 末尾的第三方组件说明，随 EXE 分发时请遵守相应许可证要求。
 
 - 默认输出只含视频（无音轨、字幕、数据流），且为裸流（`.264` / `.hevc`）。2-Pass 的第一遍始终只分析视频。
 - 「自定义编码参数」使用 x264 / x265 原生命令行写法（`--key value`），也接受 `key=value` 与冒号分隔的字典写法；程序会自动转换并保留值中自带的冒号，例如 `--psy-rd 0.8:0.0`。

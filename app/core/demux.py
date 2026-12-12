@@ -77,6 +77,25 @@ def _hidden_console_kwargs() -> dict:
     return {"creationflags": flags}
 
 
+# Container-less elementary stream format names reported by FFprobe. Such
+# video streams carry no packet timestamps, so a stream-copy remux must
+# synthesise them with the setts bitstream filter before muxing.
+_RAW_VIDEO_FORMATS = {
+    "h264", "hevc", "h265", "mpeg2video", "mpeg4", "mpeg1video",
+    "rawvideo", "mjpeg", "h261", "h263", "vp8", "vp9", "av1",
+}
+
+
+def _frame_rate(value) -> float:
+    """Parse an FFprobe ``num/den`` rational into frames per second."""
+    try:
+        num, _, den = str(value).partition("/")
+        result = float(num) / float(den) if den else float(num)
+        return result if result > 0 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
 @dataclass
 class Track:
     """One selectable stream inside the source."""
@@ -96,6 +115,8 @@ class Track:
     height: int = 0
     bit_rate: int = 0
     selected: bool = False
+    fps: float = 0.0                        # average frame rate (video only)
+    raw: bool = False                       # container-less elementary stream
 
     @property
     def muxer(self) -> str:
@@ -130,7 +151,7 @@ class Track:
             "default": self.default, "channels": self.channels,
             "sample_rate": self.sample_rate, "width": self.width,
             "height": self.height, "bit_rate": self.bit_rate,
-            "selected": self.selected,
+            "selected": self.selected, "fps": self.fps, "raw": self.raw,
         }
 
     @classmethod
@@ -488,7 +509,7 @@ def probe_tracks(path: str, ffprobe: str) -> tuple[list[Track], list[Chapter], f
         return [], [], 0.0, "FFprobe executable not found"
     args = [
         ffprobe, "-v", "error", "-show_streams", "-show_chapters",
-        "-show_entries", "format=duration", "-of", "json", path,
+        "-show_entries", "format=duration,format_name", "-of", "json", path,
     ]
     try:
         result = subprocess.run(
@@ -505,6 +526,8 @@ def probe_tracks(path: str, ffprobe: str) -> tuple[list[Track], list[Chapter], f
     except json.JSONDecodeError as exc:
         return [], [], 0.0, str(exc)
 
+    format_name = str((data.get("format") or {}).get("format_name", "") or "")
+    raw_stream = format_name.split(",")[0].strip().lower() in _RAW_VIDEO_FORMATS
     tracks: list[Track] = []
     for stream in data.get("streams", []):
         kind = stream.get("codec_type", "other")
@@ -531,6 +554,8 @@ def probe_tracks(path: str, ffprobe: str) -> tuple[list[Track], list[Chapter], f
             height=int(stream.get("height", 0) or 0),
             bit_rate=int(stream.get("bit_rate", 0) or 0),
             selected=kind == "video" or bool(disp.get("default", 0)),
+            fps=_frame_rate(stream.get("avg_frame_rate")) if kind == "video" else 0.0,
+            raw=raw_stream and kind == "video",
         ))
 
     chapters = []

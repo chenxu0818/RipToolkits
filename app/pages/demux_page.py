@@ -570,6 +570,10 @@ class DemuxPage(QWidget):
             self._set_probe_status("demux.probeFailed", error=error)
             return
         self._tracks = tracks
+        # New demux tasks start with every detected stream selected; users can
+        # still uncheck the ones they do not want before adding the job.
+        for track in self._tracks:
+            track.selected = True
         self._chapters = chapters
         self._duration = duration
         self._set_probe_status(

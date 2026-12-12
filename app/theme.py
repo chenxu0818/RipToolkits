@@ -92,6 +92,11 @@ QLineEdit#formInput, QComboBox#formInput, QSpinBox#formInput, QDoubleSpinBox#for
     background: $bg; border: 1px solid $border;
     border-radius: 6px; padding: 3px 10px; min-height: 20px; max-height: 20px;
 }
+QListWidget#formInputList {
+    background: $input_bg; border: 1px solid $border; border-radius: 6px;
+    padding: 2px 4px;
+}
+QListWidget#formInputList::item { padding: 2px 6px; }
 QPushButton#formButton {
     background: $bg; border: 1px solid $border; border-radius: 6px;
     padding: 4px 9px; font-size: 11px; color: $text_dim;

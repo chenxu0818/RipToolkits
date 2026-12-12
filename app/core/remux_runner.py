@@ -22,6 +22,7 @@ from .remux import (
     build_args,
     incompatibilities,
     output_path_for,
+    prepare_timestamps,
 )
 from ..runtime_log import log_runtime
 from ..settings import log_dir
@@ -60,9 +61,10 @@ class RemuxRunner(QObject):
     allFinished = Signal()
     messageChanged = Signal(str, str)
 
-    def __init__(self, ffmpeg: str, parent=None):
+    def __init__(self, ffmpeg: str, mkvmerge: str = "", parent=None):
         super().__init__(parent)
         self.ffmpeg = ffmpeg
+        self.mkvmerge = mkvmerge
         self.jobs: list[RemuxJob] = []
         self.current: RemuxJob | None = None
         self._process: QProcess | None = None
@@ -74,6 +76,8 @@ class RemuxRunner(QObject):
         self._step_start = 0.0
         self._step_time = 0.0
         self._chapter_meta_path = ""
+        self._prepared_job: RemuxJob | None = None
+        self._temp_dir = ""
         self._watchdog = QTimer(self)
         self._watchdog.setInterval(2000)
         self._watchdog.timeout.connect(self._check_stalled)
@@ -190,7 +194,17 @@ class RemuxRunner(QObject):
 
         job.output = output_path_for(job)
         self._prepare_log(job)
-        args = build_args(job, self.ffmpeg, job.output, self._chapter_meta_path)
+        prepared, temp_dir, prep_log, prep_error = prepare_timestamps(
+            job, self.mkvmerge, "")
+        lines = list(prep_log)
+        if prep_error:
+            lines.append(f"WARNING: {prep_error}; falling back to synthesized "
+                         "timestamps (B-frame order may be incorrect)")
+        if lines:
+            self._write_log(job, lines, new_section=True)
+        self._prepared_job = prepared
+        self._temp_dir = temp_dir
+        args = build_args(prepared, self.ffmpeg, job.output, self._chapter_meta_path)
         job.command = format_command(args)
         self._write_log(job, ["Command:", job.command], new_section=True)
         self._start_process(args)
@@ -334,6 +348,10 @@ class RemuxRunner(QObject):
         else:
             self._append_log(job, [f"Remux finished: {job.output}"] + summary)
             job.progress = 100.0
+        if self._temp_dir:
+            shutil.rmtree(self._temp_dir, ignore_errors=True)
+            self._temp_dir = ""
+        self._prepared_job = None
         self.current = None
         self._finalized = True
         self.jobChanged.emit(job)
@@ -357,7 +375,8 @@ class RemuxRunner(QObject):
                 self._paused_at = 0.0
             job.paused_at = 0.0
             job.status = "running"
-            args = build_args(job, self.ffmpeg, job.output, self._chapter_meta_path)
+            source = self._prepared_job if self._prepared_job is not None else job
+            args = build_args(source, self.ffmpeg, job.output, self._chapter_meta_path)
             self._start_process(args)
             self._watchdog.start()
             self.jobChanged.emit(job)

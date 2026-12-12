@@ -17,8 +17,12 @@ resolved to their M2TS clips. The probing helpers are shared with
 
 from __future__ import annotations
 
+import copy
 import json
+import os
 import re
+import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -91,6 +95,8 @@ class RemuxTrack:
     out_title: str = ""             # editable output track name
     out_default: bool | None = None  # None = keep source, else set flag
     out_forced: bool | None = None   # None = keep source, else set flag
+    fps: float = 0.0                 # average frame rate (video only)
+    raw: bool = False                # container-less elementary stream
 
     @property
     def label(self) -> str:
@@ -116,6 +122,7 @@ class RemuxTrack:
             "selected": self.selected,
             "out_language": self.out_language, "out_title": self.out_title,
             "out_default": self.out_default, "out_forced": self.out_forced,
+            "fps": self.fps, "raw": self.raw,
         }
 
     @classmethod
@@ -129,8 +136,9 @@ class RemuxTrack:
             description=track.description, language=track.language, title=track.title,
             pid=track.pid, forced=track.forced, default=track.default,
             channels=track.channels, sample_rate=track.sample_rate,
-            width=track.width, height=track.height, bit_rate=track.bit_rate,
+            width=track.width, height=track.height,             bit_rate=track.bit_rate,
             selected=track.selected,
+            fps=track.fps, raw=track.raw,
         )
 
 
@@ -394,6 +402,94 @@ def incompatibilities(job: RemuxJob) -> list[str]:
             for track in job.selected_tracks if track.codec in unsupported]
 
 
+def needs_timestamp_rebuild(job: RemuxJob) -> bool:
+    """True when a selected video track is a container-less elementary stream."""
+    return any(track.selected and track.kind == "video" and track.raw
+               for track in all_tracks(job))
+
+
+def _hidden_console_kwargs() -> dict:
+    """Hide the helper process console window on Windows.
+
+    mkvmerge is a console program.  When the app runs as a windowed (no
+    console) executable, ``subprocess.run`` would otherwise allocate a new
+    console window for it and flash a black box on every remux start.  The
+    other runners already do the same for FFprobe/FFmpeg.
+    """
+    if os.name != "nt":
+        return {}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = 0  # SW_HIDE
+    return {"creationflags": flags, "startupinfo": info}
+
+
+def prepare_timestamps(job: RemuxJob, mkvmerge: str,
+                       temp_dir: str = "") -> tuple[RemuxJob, str, list[str], str]:
+    """Wrap raw video inputs into temporary MKVs with valid PTS/DTS.
+
+    A bare H.264 elementary stream carries no container timestamps.  Frames are
+    stored in decode order (I/P/B) and their display order is only described by
+    the picture order count (POC) inside the bitstream.  FFmpeg's stream-copy
+    path never decodes the bitstream, so the ``setts`` bsf can only synthesise
+    monotonically increasing PTS and the B-frame display order is destroyed.
+    Players such as PotPlayer then treat the video as corrupt and fail to
+    initialise audio, so the remuxed file plays silent.
+
+    MKVToolNix's ``mkvmerge`` reads the elementary stream and writes the same
+    compressed frames into a temporary Matroska file with correct presentation
+    timestamps.  The returned job is a deep copy whose raw video inputs point
+    at those temporary files with ``raw=False``, so :func:`build_args` emits a
+    plain stream-copy command with no ``setts``.  Other streams, metadata,
+    chapters and dispositions stay untouched.
+
+    Returns ``(prepared_job, temp_dir, log_lines, error)``.  On error the
+    original job is returned unchanged so the caller can fall back to the
+    legacy setts path.  The caller owns ``temp_dir`` and must remove it when
+    the job finishes.
+    """
+    if not needs_timestamp_rebuild(job):
+        return job, temp_dir, [], ""
+    if not mkvmerge or not os.path.isfile(mkvmerge):
+        return job, temp_dir, [], "mkvmerge executable not found"
+
+    created_dir = not temp_dir
+    if created_dir:
+        temp_dir = tempfile.mkdtemp(prefix="riptoolkits-remux-")
+    try:
+        prepared = copy.deepcopy(job)
+        lines = ["Raw video detected: rebuilding timestamps with mkvmerge "
+                 "(B-frame display order)"]
+        for index, item in enumerate(prepared.inputs):
+            raw_video = [t for t in item.tracks
+                         if t.selected and t.kind == "video" and t.raw]
+            if not raw_video:
+                continue
+            source = item.input_path
+            if not source or not os.path.isfile(source):
+                raise FileNotFoundError(source or "raw video input")
+            target = str(Path(temp_dir) / f"input_{index}_timestamped.mkv")
+            args = [mkvmerge, "-o", target, source]
+            result = subprocess.run(args, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace",
+                                    **_hidden_console_kwargs())
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                raise RuntimeError(detail or f"mkvmerge exit code {result.returncode}")
+            item.path = target
+            item.resolved = ""
+            for track in item.tracks:
+                track.raw = False
+            lines.append(f"Input {index + 1}: rebuilt timestamps -> {target}")
+        return prepared, temp_dir, lines, ""
+    except Exception as exc:
+        message = f"Timestamp rebuild failed: {exc}"
+        if created_dir:
+            return job, "", [], message
+        return job, temp_dir, [], message
+
+
 def build_args(job: RemuxJob, ffmpeg: str, output: str,
                chapter_meta_path: str = "") -> list[str]:
     """Build one FFmpeg remux command using stream copy.
@@ -418,22 +514,51 @@ def build_args(job: RemuxJob, ffmpeg: str, output: str,
         args += ["-i", chapter_meta_path]
 
     selected = job.selected_tracks
+    # Container-less elementary streams (demux output) have no disposition
+    # flags at all, so every track reports default=False. Without any default
+    # audio track, most players stay silent. When the whole job has no default
+    # flag, promote the first video and the first audio stream so playback
+    # picks a track automatically. This never overrides normal container
+    # metadata or an explicit per-track choice in the table.
+    has_default = any(
+        (t.out_default if t.out_default is not None else t.default) for t in selected)
+    promoted: set[int] = set()
+    if not has_default:
+        for kind in ("video", "audio"):
+            for track in selected:
+                if track.kind == kind and track.out_default is None:
+                    promoted.add(id(track))
+                    break
+
     for track in selected:
         args += ["-map", f"{track.source}:{track.index}"]
 
     counters = {"video": 0, "audio": 0, "subtitle": 0, "other": 0}
+    # Container-less elementary streams (e.g. .264 / .h264 exported by the
+    # demux page) carry no packet timestamps. -fflags +genpts cannot help
+    # because there is no DTS to derive from, so use the setts bitstream
+    # filter to synthesise PTS/DTS from the packet index at the source fps.
+    raw_timestamps: list[str] = []
     for track in selected:
         position = counters.get(track.kind, 0)
         counters[track.kind] = position + 1
-        # FFmpeg uses per-type output stream specifiers (s:a:0) for metadata
-        # and a separate -disposition:<type>:<n> <value> option for flags.
-        spec = f"s:{track.kind}:{position}"
+        if track.kind == "video" and track.raw and track.fps > 0:
+            rate = f"{track.fps:.6f}".rstrip("0").rstrip(".")
+            expr = f"ts=N/TB/{rate}:duration=1/TB/{rate}"
+            raw_timestamps += [f"-bsf:v:{position}", f"setts={expr}"]
+        # FFmpeg metadata uses the SHORT stream type in the specifier and a
+        # separate key=value argument: -metadata:s:a:0 language=chi.
+        # The old form "-metadata s:audio:0:language=chi" was silently ignored
+        # by FFmpeg, so user-set languages never reached the output file.
+        spec = {"video": "v", "audio": "a", "subtitle": "s"}.get(track.kind, "d")
+        meta_spec = f"-metadata:s:{spec}:{position}"
         language = track.out_language or track.language
         if language and language.lower() != "und":
-            args += ["-metadata", f"{spec}:language={language}"]
+            args += [meta_spec, f"language={language}"]
         if track.out_title:
-            args += ["-metadata", f"{spec}:title={track.out_title}"]
-        default = track.out_default if track.out_default is not None else track.default
+            args += [meta_spec, f"title={track.out_title}"]
+        default = (id(track) in promoted or
+                   (track.out_default if track.out_default is not None else track.default))
         forced = track.out_forced if track.out_forced is not None else track.forced
         flags = []
         if default:
@@ -443,6 +568,8 @@ def build_args(job: RemuxJob, ffmpeg: str, output: str,
         # disposition uses short stream type names (v/a/s/d).
         short = {"video": "v", "audio": "a", "subtitle": "s"}.get(track.kind, "d")
         args += [f"-disposition:{short}:{position}", "+".join(flags) if flags else "0"]
+
+    args += raw_timestamps
 
     if chapter_input >= 0:
         # Explicit chapters (from a selected input or an uploaded file) are
@@ -460,7 +587,12 @@ def build_args(job: RemuxJob, ffmpeg: str, output: str,
     if job.container in ("mp4", "mov"):
         if any(t.kind == "subtitle" and t.codec in _TEXT_SUBTITLES for t in selected):
             args += ["-c:s", "mov_text"]
-    args += ["-fflags", "+genpts", "-avoid_negative_ts", "make_zero"]
+    # Do NOT add -avoid_negative_ts make_zero here.  Rebuilt raw video starts
+    # with a negative DTS (B-frame reordering) but PTS=0; make_zero shifts every
+    # stream forward to PTS=0.08, inflating a 21:38 clip to 21:39.  MKV/TS/MP4
+    # muxers handle the initial negative DTS themselves, so plain stream copy
+    # keeps the exact presentation timestamps from the source / mkvmerge.
+    args += ["-fflags", "+genpts"]
     args += ["-f", muxer, "-progress", "pipe:1", output]
     return args
 

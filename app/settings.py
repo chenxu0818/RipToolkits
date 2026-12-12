@@ -239,6 +239,10 @@ class AppSettings:
         return self._tool_path("ffprobe")
 
     @property
+    def mkvmerge(self) -> str:
+        return self._tool_path("mkvmerge", "mkvtoolnix")
+
+    @property
     def x264(self) -> str:
         return self._tool_path("x264", "encoder")
 

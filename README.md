@@ -90,17 +90,19 @@ pip install -r requirements.txt
 python main.py
 ```
 
-When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe) and `resources/encoder/` (x264, x265) are preferred; if they are missing, same-named commands on PATH are used instead.
+When running from source, bundled tools in `resources/ffmpeg/` (ffmpeg, ffprobe), `resources/encoder/` (x264, x265), and `resources/mkvtoolnix/` (mkvmerge) are preferred; if they are missing, same-named commands on PATH are used instead.
 
 > `ffmpeg.exe` / `ffprobe.exe` are not included in this repository: each is about 110 MB, exceeding GitHub's 100 MB per-file limit. To build from source, download the [gyan.dev FFmpeg 9.1 essentials build](https://www.gyan.dev/ffmpeg/builds/) (GPLv3) and place both executables in `resources/ffmpeg/`. The released single-file EXE already bundles them.
 
+> `mkvmerge.exe` is bundled in `resources/mkvtoolnix/` and in the released EXE. It comes from [MKVToolNix 104.0](https://mkvtoolnix.download/) (GPLv2); source: <https://gitlab.com/mbunkus/mkvtoolnix>.
+
 ## Build (Windows Single-File)
 
-The output is `dist/RipToolkits-v1.3.0-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
+The output is `dist/RipToolkits-v1.3.1-win-x64.exe` (the version comes from `app/version.py` and the architecture is Windows x64). The single-file build self-extracts bundled tools on every launch, so startup is slightly slower.
 
 ```bash
 python -m PyInstaller --clean --noconfirm --onefile --windowed ^
-  --name RipToolkits-v1.1.1-win-x64 --icon resources/app_icon.ico ^
+  --name RipToolkits-v1.3.1-win-x64 --icon resources/app_icon.ico ^
   --distpath dist --workpath build ^
   --add-data "app;app" --add-data "resources/app_icon.ico;resources" ^
   --add-data "resources/check_mark.png;resources" ^
@@ -109,6 +111,7 @@ python -m PyInstaller --clean --noconfirm --onefile --windowed ^
   --add-data "resources/cacert.pem;resources" ^
   --add-binary "resources/ffmpeg/ffmpeg.exe;resources/ffmpeg" ^
   --add-binary "resources/ffmpeg/ffprobe.exe;resources/ffmpeg" ^
+  --add-binary "resources/mkvtoolnix/mkvmerge.exe;resources/mkvtoolnix" ^
   --add-binary "resources/encoder/x264.exe;resources/encoder" ^
   --add-binary "resources/encoder/x265.exe;resources/encoder" ^
   --add-binary "resources/encoder/libx265_main12.dll;resources/encoder" main.py
@@ -118,7 +121,7 @@ python -m PyInstaller --clean --noconfirm --onefile --windowed ^
 
 This project is licensed under the **GPLv3**. See the `LICENSE` file in the repository root.
 
-> The bundled FFmpeg 9.1 essentials build uses the GPLv3 license; x264 (GPLv2+) and x265 (GPLv2+) are also GPL-licensed. Please comply with the corresponding license terms when distributing the executable.
+> The bundled FFmpeg 9.1 essentials build uses the GPLv3 license; x264 (GPLv2+), x265 (GPLv2+), and the bundled MKVToolNix 104.0 `mkvmerge` (GPLv2) are also GPL-licensed. See the third-party notices at the end of `LICENSE` and comply with the corresponding terms when distributing the executable.
 
 - Default output contains video only (no audio, subtitle, or data streams) and is an elementary stream (`.264` / `.hevc`). The first pass of 2-Pass always analyzes video only.
 - **Custom encoder parameters** use native x264 / x265 command-line syntax (`--key value`). `key=value` and colon-separated dictionary syntax are also accepted; the program converts them automatically and preserves colons inside values, for example `--psy-rd 0.8:0.0`.
