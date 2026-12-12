@@ -1,4 +1,4 @@
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 APP_VERSION_TAG = f"v{APP_VERSION}"
 APP_REPO = "https://github.com/chenxu0818/RipToolkits"
 BUNDLED_FFMPEG_VERSION = "9.1"

@@ -207,6 +207,41 @@ class RemuxPage(QWidget):
             row.addWidget(widget)
         return row
 
+    @staticmethod
+    def _input_type_rank(item: RemuxInput) -> int:
+        """Rank an input by its highest-priority track kind for sorting."""
+        kinds = {track.kind for track in item.tracks}
+        for rank, kind in enumerate(("video", "audio", "subtitle")):
+            if kind in kinds:
+                return rank
+        return 3
+
+    def _sort_inputs_by_kind(self) -> None:
+        """Order inputs as video, audio, subtitle; stable within one type."""
+        order = sorted(range(len(self._inputs)),
+                       key=lambda i: self._input_type_rank(self._inputs[i]))
+        if order == list(range(len(self._inputs))):
+            return
+        old_playlists = self._playlists
+        self._inputs = [self._inputs[i] for i in order]
+        self._playlists = {new: old_playlists.get(old, [])
+                           for new, old in enumerate(order)}
+
+    def _apply_track_defaults(self) -> None:
+        """First track of each kind is default; set the default language."""
+        seen: set[str] = set()
+        for item in self._inputs:
+            for track in item.tracks:
+                if track.kind not in ("video", "audio", "subtitle"):
+                    continue
+                if not track.out_language:
+                    track.out_language = "und" if track.kind == "video" else "eng"
+                if track.kind not in seen:
+                    seen.add(track.kind)
+                    track.out_default = True
+                else:
+                    track.out_default = False
+
     # ---- UI ---------------------------------------------------------------
     def _build_ui(self) -> None:
         root = QHBoxLayout(self)
@@ -234,6 +269,7 @@ class RemuxPage(QWidget):
         self.input_list.setObjectName("formInputList")
         self.input_list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.input_list.setAlternatingRowColors(True)
+        self.input_list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.input_list.currentRowChanged.connect(self._on_input_selected)
         io.addWidget(self.input_list)
 
@@ -289,8 +325,10 @@ class RemuxPage(QWidget):
         self.track_table.setAlternatingRowColors(True)
         self.track_table.setShowGrid(True)
         self.track_table.verticalHeader().hide()
-        widths = {"no": 36, "src": 40, "type": 64, "desc": 210,
-                  "language": 84, "title": 150, "default": 56, "forced": 56, "select": 52}
+        # desc is the Stretch column, so +20 (src) and +40 (language) are
+        # absorbed by it: 40+20=60, 84+40=124, 210-60=150. Other columns stay.
+        widths = {"no": 36, "src": 60, "type": 64, "desc": 150,
+                  "language": 124, "title": 150, "default": 56, "forced": 56, "select": 52}
         for column, key in enumerate(self.TRACK_COLUMNS):
             self.track_table.setColumnWidth(column, widths[key])
         track_header = self.track_table.horizontalHeader()
@@ -352,6 +390,7 @@ class RemuxPage(QWidget):
         chapter_layout.addLayout(source_row)
 
         self.chapter_preview = QListWidget()
+        self.chapter_preview.setObjectName("formInputList")
         self.chapter_preview.setMaximumHeight(120)
         chapter_layout.addWidget(self.chapter_preview)
 
@@ -497,6 +536,7 @@ class RemuxPage(QWidget):
             self._inputs.append(RemuxInput(path=path))
             self._playlists[source] = []
             self._probe_input(source)
+        self._sort_inputs_by_kind()
         self._refresh_input_list()
         self._reindex_tracks()
         if self._inputs:
@@ -538,12 +578,9 @@ class RemuxPage(QWidget):
         for index, item in enumerate(self._inputs, 1):
             self.input_list.addItem(f"{index}: {item.path}")
         self.input_list.blockSignals(False)
-        # Grow with the number of inputs instead of leaving a fixed-height
-        # empty area (and horizontal scroll bar) below the last row.
-        rows = max(1, len(self._inputs))
-        row_height = self.input_list.fontMetrics().height() + 8
-        height = min(160, rows * row_height + 8)
-        self.input_list.setFixedHeight(height)
+        # Keep a constant height regardless of item count; the vertical scroll
+        # bar (ScrollBarAsNeeded) takes over when there are too many inputs.
+        self.input_list.setFixedHeight(160)
 
     def _on_input_selected(self, row: int) -> None:
         if not 0 <= row < len(self._inputs):
@@ -615,6 +652,9 @@ class RemuxPage(QWidget):
         for index, item in enumerate(self._inputs):
             for track in item.tracks:
                 track.source = index
+        # Default flags/languages follow the current input order, so they are
+        # recomputed whenever inputs are added, removed or moved.
+        self._apply_track_defaults()
         self._fill_track_table()
 
     def _set_probe_status(self) -> None:
@@ -653,7 +693,11 @@ class RemuxPage(QWidget):
                 track.label, language, title, "", "", "",
             ]
             items = [QStandardItem(value) for value in values]
-            for column in ("no", "src", "type", "desc"):
+            # Only language and title stay editable; all other columns (incl.
+            # the three check columns) are read-only. The default/forced/use
+            # columns are toggled by a single click on the check box and no
+            # longer open an inline editor on double click.
+            for column in ("no", "src", "type", "desc", "default", "forced", "select"):
                 item = items[self.TRACK_COLUMNS.index(column)]
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
             for column in ("default", "forced", "select"):
