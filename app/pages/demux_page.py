@@ -578,7 +578,7 @@ class DemuxPage(QWidget):
         self._duration = duration
         self._set_probe_status(
             "demux.probeOk",
-            video=sum(1 for t in tracks if t.kind == "video"),
+            video=sum(1 for t in tracks if t.kind == "video" and not t.attached_pic),
             audio=sum(1 for t in tracks if t.kind == "audio"),
             subtitle=sum(1 for t in tracks if t.kind == "subtitle"),
             chapters=len(chapters),
@@ -601,7 +601,8 @@ class DemuxPage(QWidget):
         for row, track in enumerate(self._tracks):
             values = [
                 str(row + 1),
-                tr(f"demux.kind.{track.kind}"),
+                tr("demux.kind.cover" if track.attached_pic
+                   else f"demux.kind.{track.kind}"),
                 track.pid or "-",
                 track.label,
                 tr("common.yes") if track.forced else "-",

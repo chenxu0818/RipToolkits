@@ -647,7 +647,15 @@ def build_args(job: RemuxJob, ffmpeg: str, output: str,
         mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                 ".webp": "image/webp", ".bmp": "image/bmp"}.get(
                     Path(job.cover_path).suffix.lower(), "image/jpeg")
-        args += ["-attach", job.cover_path, "-metadata:s:t:0", f"mimetype={mime}"]
+        # FFmpeg's -attach uses the raw argument as the attachment filename.
+        # On Windows normalise_path() yields backslash paths ("C:\...\cover.png")
+        # which FFmpeg does NOT treat as a path separator, so the whole string
+        # ends up as the filename shown by MediaInfo (full path).  Pin it to the
+        # basename explicitly so the embedded attachment is just "cover.png".
+        cover_name = Path(job.cover_path).name
+        args += ["-attach", job.cover_path,
+                 "-metadata:s:t:0", f"mimetype={mime}",
+                 "-metadata:s:t:0", f"filename={cover_name}"]
     elif cover_input >= 0 and cover_v_index >= 0:
         args += [f"-c:v:{cover_v_index}", "mjpeg",
                  f"-disposition:v:{cover_v_index}", "attached_pic"]

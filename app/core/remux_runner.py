@@ -14,13 +14,14 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
 
 from .demux import format_command
 from .remux import (
     RemuxJob,
     build_args,
     incompatibilities,
+    needs_timestamp_rebuild,
     output_path_for,
     prepare_timestamps,
 )
@@ -28,6 +29,34 @@ from ..runtime_log import log_runtime
 from ..settings import log_dir
 
 _TIME_RE = re.compile(r"^out_time=(?:(\d+):)?(\d+):(\d+)\.(\d+)")
+
+
+class _PrepareWorker(QThread):
+    """Rebuild raw-video timestamps off the GUI thread.
+
+    mkvmerge has to read and rewrite the whole elementary stream; for a
+    multi-gigabyte .264 that takes well over ten seconds.  Running it inside
+    ``RemuxRunner.start`` froze the window until it finished.  The result is
+    delivered back on the GUI thread via ``prepared`` and picked up by
+    :meth:`RemuxRunner._on_prepared`.
+    """
+
+    prepared = Signal(object, object, str, list, str)  # original job, prepared job, temp dir, log lines, error
+
+    def __init__(self, job: RemuxJob, mkvmerge: str, parent=None):
+        super().__init__(parent)
+        self._job = job
+        self._mkvmerge = mkvmerge
+        self._result: tuple[RemuxJob, str, list[str], str] | None = None
+
+    def run(self) -> None:
+        try:
+            self._result = prepare_timestamps(self._job, self._mkvmerge, "")
+        except Exception as exc:  # never let a worker crash take down the app
+            self._result = self._job, "", [], f"Timestamp rebuild failed: {exc}"
+        if self._result:
+            prepared, temp_dir, lines, error = self._result
+            self.prepared.emit(self._job, prepared, temp_dir, list(lines), error)
 
 
 def _format_seconds(seconds: float) -> str:
@@ -78,6 +107,9 @@ class RemuxRunner(QObject):
         self._chapter_meta_path = ""
         self._prepared_job: RemuxJob | None = None
         self._temp_dir = ""
+        self._prepare_worker: _PrepareWorker | None = None
+        self._preparing = False
+        self._pending_action = ""  # "pause" requested while preparing
         self._watchdog = QTimer(self)
         self._watchdog.setInterval(2000)
         self._watchdog.timeout.connect(self._check_stalled)
@@ -194,14 +226,57 @@ class RemuxRunner(QObject):
 
         job.output = output_path_for(job)
         self._prepare_log(job)
-        prepared, temp_dir, prep_log, prep_error = prepare_timestamps(
-            job, self.mkvmerge, "")
-        lines = list(prep_log)
-        if prep_error:
-            lines.append(f"WARNING: {prep_error}; falling back to synthesized "
-                         "timestamps (B-frame order may be incorrect)")
+        if needs_timestamp_rebuild(job):
+            # mkvmerge must rewrite the whole elementary stream.  Run it in a
+            # worker so the GUI stays responsive; _on_prepared resumes the
+            # start sequence on the GUI thread once it finishes.
+            self._preparing = True
+            self._pending_action = ""
+            worker = _PrepareWorker(job, self.mkvmerge, self)
+            worker.prepared.connect(self._on_prepared)
+            worker.finished.connect(worker.deleteLater)
+            worker.finished.connect(self._on_prepare_worker_done)
+            self._prepare_worker = worker
+            self._write_log(job, ["Preparing timestamps in background..."],
+                            new_section=True)
+            self.jobChanged.emit(job)
+            worker.start()
+            return True
+        self._launch(job, job, "")
+        return True
+
+    # ---- background timestamp preparation -------------------------------
+    def _on_prepare_worker_done(self) -> None:
+        self._prepare_worker = None
+
+    def _on_prepared(self, job: RemuxJob, prepared: RemuxJob, temp_dir: str,
+                     lines: list[str], error: str) -> None:
+        """Continue the start sequence after the background rebuild finishes."""
+        if job is not self.current:
+            # Job was aborted or replaced while preparing: discard the temp copy.
+            if temp_dir:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            return
+        self._preparing = False
         if lines:
             self._write_log(job, lines, new_section=True)
+        if error:
+            self._write_log(job, [f"WARNING: {error}; falling back to synthesized "
+                                  "timestamps (B-frame order may be incorrect)"],
+                            new_section=True)
+        if self._pending_action == "pause":
+            self._pending_action = ""
+            self._prepared_job = prepared
+            self._temp_dir = temp_dir
+            job.status = "paused"
+            job.paused_at = time.time()
+            self.jobChanged.emit(job)
+            return
+        self._pending_action = ""
+        self._launch(job, prepared, temp_dir)
+
+    def _launch(self, job: RemuxJob, prepared: RemuxJob, temp_dir: str) -> None:
+        """Build the command and start FFmpeg (GUI-thread path)."""
         self._prepared_job = prepared
         self._temp_dir = temp_dir
         args = build_args(prepared, self.ffmpeg, job.output, self._chapter_meta_path)
@@ -210,7 +285,6 @@ class RemuxRunner(QObject):
         self._start_process(args)
         self._watchdog.start()
         self.jobChanged.emit(job)
-        return True
 
     def _start_process(self, args: list[str]) -> None:
         job = self.current
@@ -359,6 +433,14 @@ class RemuxRunner(QObject):
 
     def pause(self, job: RemuxJob) -> None:
         if self.current is job and job.status == "running":
+            if self._preparing:
+                # No FFmpeg process yet -- defer until the worker delivers the
+                # prepared job, then park it in the paused state.
+                self._pending_action = "pause"
+                job.status = "paused"
+                job.paused_at = time.time()
+                self.jobChanged.emit(job)
+                return
             process = self._process
             if process is not None and process.state() == QProcess.Running:
                 process.kill()
@@ -377,6 +459,8 @@ class RemuxRunner(QObject):
             job.status = "running"
             source = self._prepared_job if self._prepared_job is not None else job
             args = build_args(source, self.ffmpeg, job.output, self._chapter_meta_path)
+            job.command = format_command(args)
+            self._write_log(job, ["Command:", job.command], new_section=True)
             self._start_process(args)
             self._watchdog.start()
             self.jobChanged.emit(job)
@@ -384,6 +468,18 @@ class RemuxRunner(QObject):
     def abort(self, job: RemuxJob) -> None:
         if self.current is job and job.status in ("running", "paused"):
             self._failure = "Aborted by user"
+            if self._preparing:
+                # Let the worker finish and clean up its own temp directory.
+                # Detach current first so _on_prepared discards the result.
+                self._preparing = False
+                self._pending_action = ""
+                self.current = None
+                job.status = "aborted"
+                job.finished_at = time.time()
+                self._append_log(job, ["Job aborted by user"])
+                self.jobChanged.emit(job)
+                self.start_next()
+                return
             self._end_job("aborted")
 
     def remove(self, job: RemuxJob) -> None:

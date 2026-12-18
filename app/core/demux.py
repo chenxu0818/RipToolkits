@@ -53,6 +53,16 @@ STREAM_FORMATS = {
     "ssa": ("ass", ".ass", ()),
     "mov_text": ("srt", ".srt", ()),
     "webvtt": ("webvtt", ".vtt", ()),
+    # Still-image codecs (used by MKV cover-art attachments).  image2 with
+    # stream copy writes the embedded picture straight out; without these
+    # entries a cover stream falls back to the generic ".bin"/"data" muxer.
+    "mjpeg": ("image2", ".jpg", ()),
+    "jpeg": ("image2", ".jpg", ()),
+    "png": ("image2", ".png", ()),
+    "bmp": ("image2", ".bmp", ()),
+    "webp": ("image2", ".webp", ()),
+    "gif": ("image2", ".gif", ()),
+    "tiff": ("image2", ".tiff", ()),
 }
 GENERIC_EXT = ".bin"
 
@@ -125,6 +135,7 @@ class Track:
     fps: float = 0.0                        # average frame rate (video only)
     raw: bool = False                       # container-less elementary stream
     attached_pic: bool = False              # FFprobe disposition: cover art, not a playable track
+    attachment_name: str = ""               # FFprobe tags.filename for cover art (e.g. cover.jpg)
 
     @property
     def muxer(self) -> str:
@@ -160,7 +171,7 @@ class Track:
             "sample_rate": self.sample_rate, "width": self.width,
             "height": self.height, "bit_rate": self.bit_rate,
             "selected": self.selected, "fps": self.fps, "raw": self.raw,
-            "attached_pic": self.attached_pic,
+            "attached_pic": self.attached_pic, "attachment_name": self.attachment_name,
         }
 
     @classmethod
@@ -574,6 +585,8 @@ def probe_tracks(path: str, ffprobe: str) -> tuple[list[Track], list[Chapter], f
             fps=_frame_rate(stream.get("avg_frame_rate")) if kind == "video" else 0.0,
             raw=raw_stream and kind == "video",
             attached_pic=bool(disp.get("attached_pic", 0)),
+            attachment_name=str(tags.get("filename", "") or "")
+                if disp.get("attached_pic", 0) else "",
         ))
 
     chapters = []
@@ -641,9 +654,19 @@ def safe_stem(value: str) -> str:
 
 
 def output_path_for(job: DemuxJob, track: Track, suffix: str = "") -> str:
-    stem = safe_stem(Path(job.input).stem)
-    label = re.sub(r'[^\w\-]+', "_", f"{track.kind}{suffix}").strip("_")
-    name = f"{stem}_{track.index:02d}_{label}{track.extension}"
+    # Cover-art attachments carry their own file name in FFprobe's
+    # ``tags.filename`` (e.g. cover.jpg).  Preserve that name instead of
+    # inventing "<input>_NN_video.jpg", and never trust an incoming path --
+    # take the basename only.  A missing/odd name falls back to the track
+    # scheme with the correct image extension from STREAM_FORMATS.
+    if track.attached_pic and track.attachment_name:
+        name = Path(str(track.attachment_name).replace("\\", "/")).name
+        if not name:
+            name = f"cover{track.extension}"
+    else:
+        stem = safe_stem(Path(job.input).stem)
+        label = re.sub(r'[^\w\-]+', "_", f"{track.kind}{suffix}").strip("_")
+        name = f"{stem}_{track.index:02d}_{label}{track.extension}"
     return str(Path(job.output_dir) / name)
 
 
