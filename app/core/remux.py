@@ -21,11 +21,13 @@ import copy
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from .demux import (
     Chapter,
@@ -217,6 +219,12 @@ class RemuxJob:
     chapter_format: str = DEFAULT_CHAPTER_FORMAT
     status: str = "queued"
     progress: float = 0.0
+    stage: str = ""                  # "preparing" during timestamp rebuild, else ""
+    # Runtime-only progress baseline in seconds. Raw elementary streams have
+    # no container duration (ffprobe reports N/A), so after mkvmerge rebuilds
+    # them we probe the temporary MKV and store its duration here. Not part of
+    # to_dict (a fresh run re-probes).
+    progress_duration: float = 0.0
     speed: str = "-"
     elapsed: float = 0.0
     command: str = ""
@@ -451,8 +459,65 @@ def _hidden_console_kwargs() -> dict:
     return {"creationflags": flags, "startupinfo": info}
 
 
-def prepare_timestamps(job: RemuxJob, mkvmerge: str,
-                       temp_dir: str = "") -> tuple[RemuxJob, str, list[str], str]:
+def _run_mkvmerge(args: list[str], progress: Callable[[int], None] | None,
+                  is_cancelled: Callable[[], bool] | None) -> tuple[int, str]:
+    """Run mkvmerge with live ``Progress: N%`` reporting and cooperative abort.
+
+    Returns ``(returncode, combined_output)``.  ``is_cancelled`` is polled while
+    reading; when it turns true the child is killed immediately so aborting a
+    multi-gigabyte rebuild does not leave an orphan process writing to disk.
+    """
+    proc = subprocess.Popen(
+        args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", bufsize=1,
+        **_hidden_console_kwargs(),
+    )
+    chunks: list[str] = []
+    assert proc.stdout is not None
+    # mkvmerge writes progress with \r (carriage return) without newline.
+    # Read one char at a time so both \r and \n delimit a progress update.
+    for ch in iter(lambda: proc.stdout.read(1), ""):  # type: ignore[union-attr]
+        chunks.append(ch)
+        if ch in ("\r", "\n"):
+            line = "".join(chunks).strip()
+            match = re.search(r"Progress:\s*(\d+)%", line)
+            if match and progress is not None:
+                try:
+                    progress(int(match.group(1)))
+                except Exception:
+                    pass
+            chunks = []
+        if is_cancelled is not None and is_cancelled():
+            proc.kill()
+            proc.wait()
+            return proc.returncode, "".join(chunks)
+    tail = "".join(chunks)
+    proc.wait()
+    return proc.returncode, tail
+
+
+def _probe_duration(path: str, ffprobe: str) -> float:
+    """Return container duration in seconds, or 0.0 when unavailable."""
+    if not ffprobe or not os.path.isfile(ffprobe) or not os.path.isfile(path):
+        return 0.0
+    try:
+        result = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", path],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=20, **_hidden_console_kwargs(),
+        )
+        value = float((result.stdout or "").strip().splitlines()[0])
+        return value if value > 0 else 0.0
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return 0.0
+
+
+def prepare_timestamps(job: RemuxJob, mkvmerge: str, temp_dir: str = "",
+                       progress: Callable[[int], None] | None = None,
+                       is_cancelled: Callable[[], bool] | None = None,
+                       ffprobe: str = "",
+                       ) -> tuple[RemuxJob, str, list[str], str]:
     """Wrap raw video inputs into temporary MKVs with valid PTS/DTS.
 
     A bare H.264 elementary stream carries no container timestamps.  Frames are
@@ -482,11 +547,24 @@ def prepare_timestamps(job: RemuxJob, mkvmerge: str,
 
     created_dir = not temp_dir
     if created_dir:
-        temp_dir = tempfile.mkdtemp(prefix="riptoolkits-remux-")
+        # Keep the multi-GB rebuild next to the final output: same disk (no
+        # slow cross-volume copy), visible to the user, and removed by the
+        # caller when the job finishes. Fall back to the system temp dir only
+        # if no usable output location is known.
+        base = Path(job.output).parent if job.output else Path(job.output_dir)
+        if base and str(base):
+            try:
+                base.mkdir(parents=True, exist_ok=True)
+                temp_dir = tempfile.mkdtemp(prefix="riptoolkits-remux-", dir=str(base))
+            except OSError:
+                temp_dir = tempfile.mkdtemp(prefix="riptoolkits-remux-")
+        else:
+            temp_dir = tempfile.mkdtemp(prefix="riptoolkits-remux-")
     try:
         prepared = copy.deepcopy(job)
         lines = ["Raw video detected: rebuilding timestamps with mkvmerge "
                  "(B-frame display order)"]
+        rebuilt_durations: list[float] = []
         for index, item in enumerate(prepared.inputs):
             raw_video = [t for t in item.tracks
                          if t.selected and t.kind == "video" and t.raw]
@@ -497,22 +575,29 @@ def prepare_timestamps(job: RemuxJob, mkvmerge: str,
                 raise FileNotFoundError(source or "raw video input")
             target = str(Path(temp_dir) / f"input_{index}_timestamped.mkv")
             args = [mkvmerge, "-o", target, source]
-            result = subprocess.run(args, capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace",
-                                    **_hidden_console_kwargs())
-            if result.returncode != 0:
-                detail = (result.stderr or result.stdout or "").strip()
-                raise RuntimeError(detail or f"mkvmerge exit code {result.returncode}")
+            returncode, output = _run_mkvmerge(args, progress, is_cancelled)
+            if is_cancelled is not None and is_cancelled():
+                raise InterruptedError("cancelled by user")
+            if returncode != 0:
+                raise RuntimeError(output.strip() or f"mkvmerge exit code {returncode}")
             item.path = target
             item.resolved = ""
             for track in item.tracks:
                 track.raw = False
+            # The raw stream has no container duration, but the rebuilt MKV
+            # does. Probe it so the FFmpeg remux phase can show real progress
+            # instead of jumping straight to 100% (job.duration == 0).
+            rebuilt = _probe_duration(target, ffprobe)
+            if rebuilt > 0:
+                rebuilt_durations.append(rebuilt)
             lines.append(f"Input {index + 1}: rebuilt timestamps -> {target}")
+        if rebuilt_durations:
+            prepared.progress_duration = max(rebuilt_durations)
         return prepared, temp_dir, lines, ""
     except Exception as exc:
         message = f"Timestamp rebuild failed: {exc}"
-        if created_dir:
-            return job, "", [], message
+        # Always hand temp_dir back so the caller can remove any partial
+        # output. Returning "" here leaked multi-GB temp files on failure.
         return job, temp_dir, [], message
 
 
@@ -532,6 +617,13 @@ def build_args(job: RemuxJob, ffmpeg: str, output: str,
     """
     muxer, _ = CONTAINERS.get(job.container, CONTAINERS[DEFAULT_CONTAINER])
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+    # Keep each input's original timestamps. Without this FFmpeg normalises
+    # every stream to start at 0, which silently shifts bare subtitle streams
+    # (e.g. a .SUP whose first cue is at 157.667s) forward by their start
+    # offset -- subtitles then appear ~2.5 min early relative to the video.
+    # Stream copy should preserve presentation timestamps verbatim; verified
+    # that this does not disturb B-frame DTS on mkvmerge-rebuilt raw video.
+    args += ["-copyts"]
     for item in job.inputs:
         args += ["-i", item.input_path]
     chapter_input = -1

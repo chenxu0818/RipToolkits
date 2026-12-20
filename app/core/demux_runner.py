@@ -7,15 +7,14 @@ below ``log/demux``.
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
 import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QProcess
 
+from .base_runner import BaseRunner, format_seconds as _format_seconds, parse_out_time as _parse_out_time
 from .demux import (
     Chapter,
     DemuxJob,
@@ -25,49 +24,12 @@ from .demux import (
     output_path_for,
     write_chapters,
 )
-from ..runtime_log import log_runtime
 from ..settings import log_dir
 
-_TIME_RE = re.compile(r"^out_time=(?:(\d+):)?(\d+):(\d+)\.(\d+)")
 
-
-def _format_seconds(seconds: float) -> str:
-    total = max(0, int(round(seconds)))
-    hours, remainder = divmod(total, 3600)
-    minutes, secs = divmod(remainder, 60)
-    parts = []
-    if hours:
-        parts.append(f"{hours}h")
-    if minutes:
-        parts.append(f"{minutes}m")
-    if secs or not parts:
-        parts.append(f"{secs}s")
-    return " ".join(parts)
-
-
-def _parse_out_time(line: str) -> float:
-    match = _TIME_RE.match(line.strip())
-    if not match:
-        return 0.0
-    hours = int(match.group(1) or 0)
-    minutes = int(match.group(2) or 0)
-    seconds = int(match.group(3) or 0)
-    micros = int((match.group(4) or "0").ljust(6, "0")[:6])
-    return hours * 3600 + minutes * 60 + seconds + micros / 1_000_000
-
-
-class DemuxRunner(QObject):
-    jobChanged = Signal(object)
-    queueChanged = Signal()
-    allFinished = Signal()
-    messageChanged = Signal(str, str)
-
+class DemuxRunner(BaseRunner):
     def __init__(self, ffmpeg: str, parent=None):
-        super().__init__(parent)
-        self.ffmpeg = ffmpeg
-        self.jobs: list[DemuxJob] = []
-        self.current: DemuxJob | None = None
-        self._process: QProcess | None = None
+        super().__init__(ffmpeg, parent)
         self._chapters: list[Chapter] = []
         self._duration = 0.0
         self._steps: list[tuple[Track, str, str]] = []  # (track, output, kind)
@@ -75,22 +37,8 @@ class DemuxRunner(QObject):
         self._step_start = 0.0
         self._step_time = 0.0
         self._buffer = ""
-        self._failure = ""
-        self._finalized = True
-        self._paused_at = 0.0
-        self._log_has_content = False
-        self._watchdog = QTimer(self)
-        self._watchdog.setInterval(2000)
-        self._watchdog.timeout.connect(self._check_stalled)
 
-    # ---- tool / log helpers ----------------------------------------------
-    def tool_ready(self) -> str:
-        if not self.ffmpeg:
-            return "FFmpeg executable not found"
-        if not os.path.isfile(self.ffmpeg) and not shutil.which(self.ffmpeg):
-            return "FFmpeg executable not found"
-        return ""
-
+    # ---- log helpers ------------------------------------------------------
     def _prepare_log(self, job: DemuxJob) -> None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(job.input).stem)[:48] or "demux"
@@ -110,36 +58,7 @@ class DemuxRunner(QObject):
             f"Split TrueHD core: {'yes' if job.split_truehd else 'no'}",
         ])
 
-    def _write_log(self, job: DemuxJob, lines, *, new_section: bool = False) -> None:
-        if not job.log_file:
-            return
-        cleaned = [str(line).rstrip() for line in lines]
-        cleaned = [line for line in cleaned if line.strip()]
-        if not cleaned:
-            return
-        prefix = "\n" if new_section and self._log_has_content else ""
-        try:
-            with open(job.log_file, "a", encoding="utf-8") as handle:
-                handle.write(prefix + "\n".join(cleaned) + "\n")
-        except OSError:
-            return
-        self._log_has_content = True
-
-    def _append_log(self, job: DemuxJob, lines: list[str]) -> None:
-        if not lines:
-            return
-        self._write_log(job, lines)
-        for text in lines:
-            if not job.log or job.log[-1] != text:
-                job.log.append(text)
-
-    # ---- queue management -------------------------------------------------
-    def enqueue(self, job: DemuxJob, start: bool = False) -> None:
-        self.jobs.append(job)
-        self.queueChanged.emit()
-        if start:
-            self.start(job)
-
+    # ---- queue management (shared in BaseRunner) --------------------------
     def start(self, job: DemuxJob) -> bool:
         if job.status in ("running", "paused"):
             return False
@@ -319,7 +238,7 @@ class DemuxRunner(QObject):
         job = self.current
         if job is None:
             return
-        self._watchdog.stop()
+        self._stop_watchdog()
         if self._process is not None:
             process = self._process
             self._process = None
@@ -330,13 +249,7 @@ class DemuxRunner(QObject):
             except RuntimeError:
                 pass
         # A job aborted while paused still accrues that last pause span.
-        if self._paused_at:
-            job.paused_seconds += time.monotonic() - self._paused_at
-            self._paused_at = 0.0
-            job.paused_at = 0.0
-        job.status = status
-        job.finished_at = time.time()
-        job.elapsed = max(0.0, job.finished_at - job.started_at - job.paused_seconds)
+        self._finish_timing(job, status)
         summary = [
             f"Job ended: {datetime.fromtimestamp(job.finished_at).isoformat(timespec='seconds')}",
             f"Total elapsed: {_format_seconds(job.elapsed)}",
@@ -362,62 +275,10 @@ class DemuxRunner(QObject):
     def _finalize(self) -> None:
         self._end_job("finished")
 
-    def pause(self, job: DemuxJob) -> None:
-        if self.current is job and job.status == "running":
-            process = self._process
-            if process is not None and process.state() == QProcess.Running:
-                process.kill()
-                self._finalized = True
-            job.status = "paused"
-            self._paused_at = time.monotonic()
-            job.paused_at = time.time()
-            self.jobChanged.emit(job)
-
-    def resume(self, job: DemuxJob) -> None:
-        if self.current is job and job.status == "paused":
-            if self._paused_at:
-                job.paused_seconds += time.monotonic() - self._paused_at
-                self._paused_at = 0.0
-            job.paused_at = 0.0
-            job.status = "running"
-            self._step_index = self._step_index  # resume at the interrupted step
-            self._start_step()
-            self._watchdog.start()
-            self.jobChanged.emit(job)
-
     def abort(self, job: DemuxJob) -> None:
         if self.current is job and job.status in ("running", "paused"):
             self._failure = "Aborted by user"
             self._end_job("aborted")
-
-    def remove(self, job: DemuxJob) -> None:
-        if job is self.current:
-            return
-        if job in self.jobs:
-            self.jobs.remove(job)
-            self.queueChanged.emit()
-
-    def clear_finished(self) -> None:
-        self.jobs = [job for job in self.jobs if job.status in ("queued", "running", "paused")]
-        self.queueChanged.emit()
-
-    def start_next(self) -> None:
-        if self.current is not None:
-            return
-        for job in self.jobs:
-            if job.status == "queued":
-                self.start(job)
-                return
-        self.allFinished.emit()
-
-    def start_all(self) -> None:
-        for job in self.jobs:
-            if job.status in ("failed", "aborted"):
-                job.status = "queued"
-                job.error = ""
-        self.queueChanged.emit()
-        if self.current is None:
-            self.start_next()
 
     def set_chapters(self, chapters: list[Chapter]) -> None:
         self._chapters = list(chapters)

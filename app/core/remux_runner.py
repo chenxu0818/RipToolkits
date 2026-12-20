@@ -7,15 +7,15 @@ one UTF-8 log file per job is written below ``log/remux``.
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
+from PySide6.QtCore import QProcess, QThread, Signal
 
+from .base_runner import BaseRunner, format_seconds as _format_seconds, parse_out_time as _parse_out_time
 from .demux import format_command
 from .remux import (
     RemuxJob,
@@ -42,16 +42,30 @@ class _PrepareWorker(QThread):
     """
 
     prepared = Signal(object, object, str, list, str)  # original job, prepared job, temp dir, log lines, error
+    progress = Signal(int)  # mkvmerge timestamp-rebuild percent, 0..100
 
-    def __init__(self, job: RemuxJob, mkvmerge: str, parent=None):
+    def __init__(self, job: RemuxJob, mkvmerge: str, ffprobe: str = "", parent=None):
         super().__init__(parent)
         self._job = job
         self._mkvmerge = mkvmerge
+        # ffprobe sits next to ffmpeg; derive it if the caller did not supply
+        # one so we can read the rebuilt MKV's duration for remux progress.
+        self._ffprobe = ffprobe or str(Path(mkvmerge).parent.parent / "ffmpeg" / "ffprobe.exe")
         self._result: tuple[RemuxJob, str, list[str], str] | None = None
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        """Request abort; the poll callback kills the running mkvmerge child."""
+        self._cancelled = True
 
     def run(self) -> None:
         try:
-            self._result = prepare_timestamps(self._job, self._mkvmerge, "")
+            self._result = prepare_timestamps(
+                self._job, self._mkvmerge, "",
+                progress=self.progress.emit,
+                is_cancelled=lambda: self._cancelled,
+                ffprobe=self._ffprobe,
+            )
         except Exception as exc:  # never let a worker crash take down the app
             self._result = self._job, "", [], f"Timestamp rebuild failed: {exc}"
         if self._result:
@@ -59,49 +73,14 @@ class _PrepareWorker(QThread):
             self.prepared.emit(self._job, prepared, temp_dir, list(lines), error)
 
 
-def _format_seconds(seconds: float) -> str:
-    total = max(0, int(round(seconds)))
-    hours, remainder = divmod(total, 3600)
-    minutes, secs = divmod(remainder, 60)
-    parts = []
-    if hours:
-        parts.append(f"{hours}h")
-    if minutes:
-        parts.append(f"{minutes}m")
-    if secs or not parts:
-        parts.append(f"{secs}s")
-    return " ".join(parts)
-
-
-def _parse_out_time(line: str) -> float:
-    match = _TIME_RE.match(line.strip())
-    if not match:
-        return 0.0
-    hours = int(match.group(1) or 0)
-    minutes = int(match.group(2) or 0)
-    seconds = int(match.group(3) or 0)
-    micros = int((match.group(4) or "0").ljust(6, "0")[:6])
-    return hours * 3600 + minutes * 60 + seconds + micros / 1_000_000
-
-
-class RemuxRunner(QObject):
-    jobChanged = Signal(object)
-    queueChanged = Signal()
-    allFinished = Signal()
-    messageChanged = Signal(str, str)
-
+class RemuxRunner(BaseRunner):
     def __init__(self, ffmpeg: str, mkvmerge: str = "", parent=None):
-        super().__init__(parent)
-        self.ffmpeg = ffmpeg
+        super().__init__(ffmpeg, parent)
         self.mkvmerge = mkvmerge
-        self.jobs: list[RemuxJob] = []
-        self.current: RemuxJob | None = None
-        self._process: QProcess | None = None
+        # ffprobe lives beside ffmpeg; used to read the rebuilt MKV duration
+        # so the remux phase can show real progress for raw-stream inputs.
+        self._ffprobe = str(Path(ffmpeg).parent / "ffprobe.exe") if ffmpeg else ""
         self._buffer = ""
-        self._failure = ""
-        self._finalized = True
-        self._paused_at = 0.0
-        self._log_has_content = False
         self._step_start = 0.0
         self._step_time = 0.0
         self._chapter_meta_path = ""
@@ -110,18 +89,8 @@ class RemuxRunner(QObject):
         self._prepare_worker: _PrepareWorker | None = None
         self._preparing = False
         self._pending_action = ""  # "pause" requested while preparing
-        self._watchdog = QTimer(self)
-        self._watchdog.setInterval(2000)
-        self._watchdog.timeout.connect(self._check_stalled)
 
-    # ---- tool / log helpers ----------------------------------------------
-    def tool_ready(self) -> str:
-        if not self.ffmpeg:
-            return "FFmpeg executable not found"
-        if not os.path.isfile(self.ffmpeg) and not shutil.which(self.ffmpeg):
-            return "FFmpeg executable not found"
-        return ""
-
+    # ---- log helpers ------------------------------------------------------
     def _prepare_log(self, job: RemuxJob) -> None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         first = job.inputs[0].path if job.inputs else "remux"
@@ -152,30 +121,8 @@ class RemuxRunner(QObject):
                 "Use MKV to keep every codec losslessly.",
             ], new_section=True)
 
-    def _write_log(self, job: RemuxJob, lines, *, new_section: bool = False) -> None:
-        if not job.log_file:
-            return
-        cleaned = [str(line).rstrip() for line in lines]
-        cleaned = [line for line in cleaned if line.strip()]
-        if not cleaned:
-            return
-        prefix = "\n" if new_section and self._log_has_content else ""
-        try:
-            with open(job.log_file, "a", encoding="utf-8") as handle:
-                handle.write(prefix + "\n".join(cleaned) + "\n")
-        except OSError:
-            return
-        self._log_has_content = True
-
-    def _append_log(self, job: RemuxJob, lines: list[str]) -> None:
-        if not lines:
-            return
-        self._write_log(job, lines)
-        for text in lines:
-            if not job.log or job.log[-1] != text:
-                job.log.append(text)
-
     # ---- queue management -------------------------------------------------
+    # enqueue keeps its own signature because it also stores the chapter file.
     def enqueue(self, job: RemuxJob, start: bool = False,
                 chapter_meta_path: str = "") -> None:
         self.jobs.append(job)
@@ -206,6 +153,7 @@ class RemuxRunner(QObject):
         self.current = job
         job.status = "running"
         job.error = ""
+        job.stage = ""
         job.progress = 0.0
         job.elapsed = 0.0
         job.paused_seconds = 0.0
@@ -232,8 +180,11 @@ class RemuxRunner(QObject):
             # start sequence on the GUI thread once it finishes.
             self._preparing = True
             self._pending_action = ""
-            worker = _PrepareWorker(job, self.mkvmerge, self)
+            job.stage = "preparing"
+            job.progress = 0.0
+            worker = _PrepareWorker(job, self.mkvmerge, self._ffprobe, self)
             worker.prepared.connect(self._on_prepared)
+            worker.progress.connect(self._on_prepare_progress)
             worker.finished.connect(worker.deleteLater)
             worker.finished.connect(self._on_prepare_worker_done)
             self._prepare_worker = worker
@@ -246,6 +197,13 @@ class RemuxRunner(QObject):
         return True
 
     # ---- background timestamp preparation -------------------------------
+    def _on_prepare_progress(self, percent: int) -> None:
+        job = self.current
+        if job is None or job.status != "running" or not self._preparing:
+            return
+        job.progress = min(100.0, max(0.0, float(percent)))
+        self.jobChanged.emit(job)
+
     def _on_prepare_worker_done(self) -> None:
         self._prepare_worker = None
 
@@ -258,6 +216,11 @@ class RemuxRunner(QObject):
                 shutil.rmtree(temp_dir, ignore_errors=True)
             return
         self._preparing = False
+        job.stage = ""
+        job.progress = 0.0  # the FFmpeg remux phase reports its own progress
+        # Raw streams have no container duration; use the rebuilt MKV's
+        # duration as the progress baseline for the FFmpeg remux phase.
+        job.progress_duration = prepared.progress_duration
         if lines:
             self._write_log(job, lines, new_section=True)
         if error:
@@ -269,7 +232,7 @@ class RemuxRunner(QObject):
             self._prepared_job = prepared
             self._temp_dir = temp_dir
             job.status = "paused"
-            job.paused_at = time.time()
+            # _paused_at / job.paused_at were already set by pause().
             self.jobChanged.emit(job)
             return
         self._pending_action = ""
@@ -380,11 +343,18 @@ class RemuxRunner(QObject):
         job = self.current
         if job is None:
             return
-        duration = job.duration
+        # progress_duration is the rebuilt MKV's duration for raw-stream
+        # inputs (whose own container duration is N/A). Fall back to the
+        # probed duration for normal inputs.
+        duration = job.progress_duration or job.duration
         if duration > 0:
             fraction = min(1.0, max(0.0, self._step_time / duration))
         else:
-            fraction = 1.0 if self._step_time > 0 else 0.0
+            # Genuinely unknown total: never claim 100%. Advance slowly
+            # towards a 95% ceiling from the output timestamp so the bar
+            # shows activity without falsely reporting completion.
+            step = max(0.0, self._step_time)
+            fraction = 0.95 * step / (step + 300.0)
         job.progress = min(100.0, fraction * 100.0)
         self.jobChanged.emit(job)
 
@@ -393,7 +363,7 @@ class RemuxRunner(QObject):
         job = self.current
         if job is None:
             return
-        self._watchdog.stop()
+        self._stop_watchdog()
         if self._process is not None:
             process = self._process
             self._process = None
@@ -403,13 +373,7 @@ class RemuxRunner(QObject):
                 process.deleteLater()
             except RuntimeError:
                 pass
-        if self._paused_at:
-            job.paused_seconds += time.monotonic() - self._paused_at
-            self._paused_at = 0.0
-            job.paused_at = 0.0
-        job.status = status
-        job.finished_at = time.time()
-        job.elapsed = max(0.0, job.finished_at - job.started_at - job.paused_seconds)
+        self._finish_timing(job, status)
         summary = [
             f"Job ended: {datetime.fromtimestamp(job.finished_at).isoformat(timespec='seconds')}",
             f"Total elapsed: {_format_seconds(job.elapsed)}",
@@ -432,31 +396,30 @@ class RemuxRunner(QObject):
         self.start_next()
 
     def pause(self, job: RemuxJob) -> None:
-        if self.current is job and job.status == "running":
-            if self._preparing:
-                # No FFmpeg process yet -- defer until the worker delivers the
-                # prepared job, then park it in the paused state.
-                self._pending_action = "pause"
-                job.status = "paused"
-                job.paused_at = time.time()
-                self.jobChanged.emit(job)
-                return
-            process = self._process
-            if process is not None and process.state() == QProcess.Running:
-                process.kill()
-                self._finalized = True
+        if self.current is not job or job.status != "running":
+            return
+        if self._preparing:
+            # No FFmpeg process to suspend yet -- defer until the worker
+            # delivers the prepared job, then park it in the paused state.
+            self._pending_action = "pause"
+            self._mark_paused(job)
             job.status = "paused"
-            self._paused_at = time.monotonic()
-            job.paused_at = time.time()
             self.jobChanged.emit(job)
+            return
+        super().pause(job)
 
     def resume(self, job: RemuxJob) -> None:
-        if self.current is job and job.status == "paused":
-            if self._paused_at:
-                job.paused_seconds += time.monotonic() - self._paused_at
-                self._paused_at = 0.0
-            job.paused_at = 0.0
+        if self.current is not job or job.status != "paused":
+            return
+        if self._process is None:
+            # Paused during timestamp preparation (or right before FFmpeg
+            # started). There is no live process to wake: launch it from the
+            # prepared job instead. Nothing was encoded yet, so no progress is
+            # lost.
+            self._clear_paused(job)
             job.status = "running"
+            job.error = ""
+            log_runtime("job.resumed", id=job.id)
             source = self._prepared_job if self._prepared_job is not None else job
             args = build_args(source, self.ffmpeg, job.output, self._chapter_meta_path)
             job.command = format_command(args)
@@ -464,13 +427,19 @@ class RemuxRunner(QObject):
             self._start_process(args)
             self._watchdog.start()
             self.jobChanged.emit(job)
+            return
+        super().resume(job)
 
     def abort(self, job: RemuxJob) -> None:
         if self.current is job and job.status in ("running", "paused"):
             self._failure = "Aborted by user"
             if self._preparing:
-                # Let the worker finish and clean up its own temp directory.
-                # Detach current first so _on_prepared discards the result.
+                # Kill the mkvmerge child now, not after it finishes rewriting
+                # the whole elementary stream. Detach current first so
+                # _on_prepared discards the result and removes the temp dir.
+                worker = self._prepare_worker
+                if worker is not None:
+                    worker.cancel()
                 self._preparing = False
                 self._pending_action = ""
                 self.current = None
@@ -482,31 +451,4 @@ class RemuxRunner(QObject):
                 return
             self._end_job("aborted")
 
-    def remove(self, job: RemuxJob) -> None:
-        if job is self.current:
-            return
-        if job in self.jobs:
-            self.jobs.remove(job)
-            self.queueChanged.emit()
-
-    def clear_finished(self) -> None:
-        self.jobs = [job for job in self.jobs if job.status in ("queued", "running", "paused")]
-        self.queueChanged.emit()
-
-    def start_next(self) -> None:
-        if self.current is not None:
-            return
-        for job in self.jobs:
-            if job.status == "queued":
-                self.start(job)
-                return
-        self.allFinished.emit()
-
-    def start_all(self) -> None:
-        for job in self.jobs:
-            if job.status in ("failed", "aborted"):
-                job.status = "queued"
-                job.error = ""
-        self.queueChanged.emit()
-        if self.current is None:
-            self.start_next()
+    # remove / clear_finished / start_next / start_all are shared in BaseRunner.

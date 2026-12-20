@@ -4,13 +4,43 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QHeaderView,
     QLineEdit,
     QMessageBox,
     QSpinBox,
+    QTableView,
 )
+
+
+class WheelForwardingTableView(QTableView):
+    """Table view whose header forwards wheel events to the table body.
+
+    Qt does not scroll a ``QTableView`` when the wheel is used over its
+    horizontal header (or over the small gaps around it), so scrolling with
+    the pointer near the top of the queue appeared to do nothing. Forwarding
+    those events to the vertical scroll bar makes the whole header area
+    scroll the queue just like the rows do.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        header = self.horizontalHeader()
+        header.setSectionResizeMode  # keep reference alive; eventFilter below
+        header.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if obj is self.horizontalHeader() and event.type() == event.Type.Wheel:
+            scroll = self.verticalScrollBar()
+            # delta() is in 1/8 degree units; one wheel notch is 120.
+            steps = -round(event.angleDelta().y() / 120.0)
+            if steps:
+                scroll.setValue(scroll.value() + steps * max(1, scroll.pageStep() // 2))
+            return True
+        return super().eventFilter(obj, event)
 
 from .i18n import tr
 from .settings import normalise_path  # PATH CONVENTION: normalise every path here.

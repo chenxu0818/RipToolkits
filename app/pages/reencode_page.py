@@ -1072,7 +1072,7 @@ class ReencodePage(QWidget):
         for row, job in enumerate(self.runner.jobs):
             self._job_rows[job.id] = row
             items = [QStandardItem() for _ in self.COLUMNS]
-            items[0].setText(str(job.id))
+            items[0].setText(str(row + 1))
             items[1].setText(job.input)
             items[2].setText(job.output)
             items[3].setText(self._status_text(job.status))

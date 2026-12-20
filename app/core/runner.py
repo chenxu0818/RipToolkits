@@ -13,8 +13,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QProcess, QTimer
 
+from .base_runner import BaseRunner, format_seconds as _format_seconds
 from .encoder import (
     EncodeJob,
     EncodeStep,
@@ -60,36 +61,14 @@ _FATAL_ENCODER_RE = re.compile(
 )
 
 
-def _format_seconds(seconds: float) -> str:
-    total = max(0, int(round(seconds)))
-    hours, remainder = divmod(total, 3600)
-    minutes, secs = divmod(remainder, 60)
-    parts = []
-    if hours:
-        parts.append(f"{hours}h")
-    if minutes:
-        parts.append(f"{minutes}m")
-    if secs or not parts:
-        parts.append(f"{secs}s")
-    return " ".join(parts)
-
-
-class JobRunner(QObject):
-    jobChanged = Signal(object)
-    queueChanged = Signal()
-    allFinished = Signal()
-
+class JobRunner(BaseRunner):
     def __init__(
         self, ffmpeg: str, x264: str = "", x265: str = "", vspipe: str = "", parent=None
     ):
-        super().__init__(parent)
-        self.ffmpeg = ffmpeg
+        super().__init__(ffmpeg, parent)
         self.x264 = x264
         self.x265 = x265
         self.vspipe = vspipe
-        self.jobs: list[EncodeJob] = []
-        self.current: EncodeJob | None = None
-        self._log_has_content = False
         self._passes: list[list[EncodeStep]] = []
         self._pass_index = 0
         self._total_passes = 1
@@ -105,9 +84,7 @@ class JobRunner(QObject):
         self._stall_ticks = 0
         # Safety net: if QProcess loses a finished signal or a pipeline member
         # dies silently, finalise the job instead of leaving it "running".
-        self._watchdog = QTimer(self)
         self._watchdog.setInterval(1500)
-        self._watchdog.timeout.connect(self._check_stalled_pass)
 
     # ---- paths ----------------------------------------------------------
     def _tool_ready(self) -> str:
@@ -141,19 +118,7 @@ class JobRunner(QObject):
 
     def _write_log_lines(self, job: EncodeJob, lines, *, new_section: bool = False) -> None:
         """Write non-empty lines; add a blank line only between log sections."""
-        if not job.log_file:
-            return
-        cleaned = [str(line).rstrip() for line in lines]
-        cleaned = [line for line in cleaned if line.strip()]
-        if not cleaned:
-            return
-        prefix = "\n" if new_section and self._log_has_content else ""
-        try:
-            with open(job.log_file, "a", encoding="utf-8") as handle:
-                handle.write(prefix + "\n".join(cleaned) + "\n")
-        except OSError:
-            return
-        self._log_has_content = True
+        self._write_log(job, lines, new_section=new_section)
 
     def _write_pass_end(self, job: EncodeJob, exit_code: int, exit_status) -> tuple[str, str, float]:
         started = datetime.fromtimestamp(self._pass_started_at).isoformat(timespec="seconds")
@@ -175,20 +140,7 @@ class JobRunner(QObject):
         ], new_section=True)
 
     def _append_job_log(self, job: EncodeJob, lines: list[str]) -> None:
-        if not lines:
-            return
-        self._write_log_lines(job, lines)
-        for text in lines:
-            if not job.log or job.log[-1] != text:
-                job.log.append(text)
-        if len(job.log) > 500:
-            job.log = job.log[-500:]
-
-    def _stop_watchdog(self) -> None:
-        try:
-            self._watchdog.stop()
-        except RuntimeError:
-            pass  # Qt objects may already be gone during app shutdown.
+        self._append_log(job, lines, limit=500)
 
     def _stop_pass(self) -> None:
         """Stop the watchdog; pass is now in a terminal state."""
@@ -233,6 +185,10 @@ class JobRunner(QObject):
         self.jobChanged.emit(job)
         self.queueChanged.emit()
         self.start_next()
+
+    def _check_stalled(self) -> None:
+        """BaseRunner watchdog hook -> the pipeline-specific stall check."""
+        self._check_stalled_pass()
 
     def _check_stalled_pass(self) -> None:
         """Catch passes whose processes all died without a final completion."""
@@ -430,6 +386,11 @@ class JobRunner(QObject):
                 return
 
     def pause(self, job: EncodeJob) -> None:
+        """Suspend the live pipeline in place; Continue resumes from the same frame.
+
+        Re-encode deliberately keeps its original OS-level suspend semantics:
+        unlike demux/remux, killing x264/x265 would discard the whole pass.
+        """
         if self.current is not job or job.status != "running":
             return
         try:
@@ -447,6 +408,7 @@ class JobRunner(QObject):
         self.jobChanged.emit(job)
 
     def resume(self, job: EncodeJob) -> None:
+        """Resume the suspended pipeline without restarting the pass."""
         if self.current is not job or job.status != "paused":
             return
         try:

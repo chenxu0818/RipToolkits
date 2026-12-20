@@ -684,7 +684,15 @@ def build_step_args(job: DemuxJob, track: Track, ffmpeg: str, output: str, core:
     from ``-progress pipe:1`` on stdout, so the saved log never fills with
     progress noise. Future FFmpeg call sites must follow the same convention.
     """
-    args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", job.input,
+    # BDMV/M2TS streams frequently carry non-monotonic DTS (normal B-frame
+    # reordering). Stream-copying such a stream to a raw elementary stream
+    # makes FFmpeg print tens of thousands of harmless
+    # "non monotonically increasing dts to muxer" lines into the job log
+    # (6.8 MB / 50k lines on one 41 GB disc). +igndts tells the demuxer to
+    # derive DTS from PTS instead; verified that the copied bytes and the
+    # -progress out_time are byte-for-byte identical with and without it.
+    args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-fflags", "+igndts", "-i", job.input,
             "-map", f"0:{track.index}"]
     if track.kind == "video":
         args += ["-c:v", "copy", "-f", track.muxer]

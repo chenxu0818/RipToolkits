@@ -36,7 +36,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.demux import Track, discover_playlists, probe_source
+from ..core.demux import Track, discover_playlists
+from ..core.probe_worker import ProbeWorker
 from ..core.remux import (
     CHAPTER_FORMATS,
     CONTAINERS,
@@ -167,6 +168,11 @@ class RemuxPage(QWidget):
         self._probe_timer.setSingleShot(True)
         self._probe_timer.setInterval(350)
         self._probe_timer.timeout.connect(self._probe_current)
+        # FFprobe runs off the GUI thread. Each input gets an independent
+        # worker; the (input, generation) token keeps results aligned with the
+        # right item even after inputs are added, removed or reordered.
+        self._probe_workers: dict[int, ProbeWorker] = {}
+        self._probe_gen: dict[int, int] = {}
         self._chapter_meta_file = ""
         self._output_auto_generated = True
         self._busy = False
@@ -629,19 +635,20 @@ class RemuxPage(QWidget):
             self._inputs.append(RemuxInput(path=path))
             self._playlists[source] = []
             self._probe_input(source)
-        self._sort_inputs_by_kind()
         self._refresh_input_list()
-        self._reindex_tracks()
         if self._inputs:
             self.input_list.setCurrentRow(len(self._inputs) - 1)
         self._sync_auto_output_dir()
-        self._refresh_chapter_sources()
+        self._set_probe_status()
 
     def _remove_input(self) -> None:
         row = self.input_list.currentRow()
         if not 0 <= row < len(self._inputs) or self._busy:
             return
-        del self._inputs[row]
+        removed = self._inputs.pop(row)
+        removed_id = id(removed)
+        self._probe_gen[removed_id] = self._probe_gen.get(removed_id, 0) + 1
+        self._probe_workers.pop(removed_id, None)
         shifted = {}
         for index, value in self._playlists.items():
             shifted[index - 1 if index > row else index] = value
@@ -704,24 +711,48 @@ class RemuxPage(QWidget):
         item = self._inputs[source]
         path = normalise_path(item.path)
         item.path = path
-        tracks: list[Track] = []
-        chapters: list = []
-        duration = 0.0
-        error = ""
-        resolved = path
+        # Clear the previous result so a changed input never shows stale tracks.
+        item.resolved = path
+        item.duration = 0.0
+        item.error = ""
+        item.chapters = []
+        item.tracks = []
         suffix = Path(path).suffix.lower()
+        playlists: list = []
         if path and os.path.isfile(path):
             playlists = discover_playlists(path) if suffix in (".bdmv", ".mpls", ".mpl") else []
-            self._playlists[source] = playlists
-            playlist_path = ""
-            if 0 <= self.playlist_combo.currentIndex() < len(playlists):
-                playlist_path = playlists[self.playlist_combo.currentIndex()].path
-            tracks, chapters, duration, error, resolved = probe_source(
-                path, self.settings.ffprobe, playlist_path)
-            # Cover art is an attached picture (FFprobe disposition
-            # attached_pic=1), not a playable stream.  It must not appear in
-            # the remux track table even though FFprobe labels it "video".
-            tracks = [track for track in tracks if not track.attached_pic]
+        self._playlists[source] = playlists
+        playlist_path = ""
+        if 0 <= self.playlist_combo.currentIndex() < len(playlists):
+            playlist_path = playlists[self.playlist_combo.currentIndex()].path
+        # One worker per input; bump the generation so any older answer for
+        # this same input object is discarded when it arrives later.
+        generation = self._probe_gen.get(id(item), 0) + 1
+        self._probe_gen[id(item)] = generation
+        self._set_probe_status()
+        if not path or not os.path.isfile(path):
+            return
+        worker = ProbeWorker((id(item), generation), path,
+                             self.settings.ffprobe, playlist_path, self)
+        worker.result.connect(self._on_probe_result)
+        worker.finished.connect(worker.deleteLater)
+        self._probe_workers[id(item)] = worker
+        worker.start()
+
+    def _on_probe_result(self, token, tracks, chapters, duration, error, resolved) -> None:
+        item_id, generation = token
+        if self._probe_gen.get(item_id) != generation:
+            return  # superseded by a newer probe for this input
+        item = next((entry for entry in self._inputs if id(entry) == item_id), None)
+        self._probe_workers.pop(item_id, None)
+        if item is None:
+            self._set_probe_status()  # input was removed while probing
+            return
+        # Cover art is an attached picture (FFprobe disposition
+        # attached_pic=1), not a playable stream.  It must not appear in
+        # the remux track table even though FFprobe labels it "video".
+        tracks = [track for track in tracks if not track.attached_pic]
+        source = self._inputs.index(item)
         item.resolved = resolved
         item.duration = duration
         item.error = error
@@ -729,21 +760,25 @@ class RemuxPage(QWidget):
         item.tracks = [RemuxTrack.from_track(source, track) for track in tracks]
         for track in item.tracks:
             track.selected = True
+        # Sorting by kind needs the freshly probed track list, so it happens
+        # here rather than at insertion time.
+        self._sort_inputs_by_kind()
+        self._reindex_tracks()
+        self._refresh_input_list()
+        self._set_probe_status()
+        self._refresh_chapter_sources()
 
     def _probe_current(self) -> None:
         row = self.input_list.currentRow()
         if 0 <= row < len(self._inputs):
             self._probe_input(row)
-        self._reindex_tracks()
-        self._set_probe_status()
-        self._refresh_chapter_sources()
+        else:
+            self._set_probe_status()
 
     def _on_playlist_changed(self) -> None:
         row = self.input_list.currentRow()
         if 0 <= row < len(self._inputs):
             self._probe_input(row)
-            self._reindex_tracks()
-            self._refresh_chapter_sources()
 
     def _reindex_tracks(self) -> None:
         for index, item in enumerate(self._inputs):
@@ -757,6 +792,9 @@ class RemuxPage(QWidget):
     def _set_probe_status(self) -> None:
         if not self._inputs:
             self.probe_status.setText("")
+            return
+        if self._probe_workers:
+            self.probe_status.setText(tr("remux.probing"))
             return
         counts = {kind: 0 for kind in ("video", "audio", "subtitle")}
         chapters = 0
@@ -996,7 +1034,10 @@ class RemuxPage(QWidget):
     def _on_job_changed(self, job: RemuxJob) -> None:
         self.progress_bar.setValue(int(job.progress))
         if job.status == "running":
-            self.status_label.setText(f"{tr('remux.status.running')} {job.progress:.0f}%")
+            if job.stage == "preparing":
+                self.status_label.setText(f"{tr('remux.status.preparing')} {job.progress:.0f}%")
+            else:
+                self.status_label.setText(f"{tr('remux.status.running')} {job.progress:.0f}%")
         elif job.status == "finished":
             self.status_label.setText(tr("remux.status.finished"))
             self.messageChanged.emit(tr("remux.msg.finished"), "success")
@@ -1031,6 +1072,10 @@ class RemuxPage(QWidget):
     def _reset_form(self) -> None:
         if self._busy:
             return
+        for item in self._inputs:
+            item_id = id(item)
+            self._probe_gen[item_id] = self._probe_gen.get(item_id, 0) + 1
+        self._probe_workers.clear()
         self._inputs = []
         self._playlists = {}
         self._table_tracks = []

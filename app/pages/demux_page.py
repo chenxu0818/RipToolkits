@@ -42,16 +42,16 @@ from ..core.demux import (
     Track,
     discover_playlists,
     load_queue,
-    probe_source,
     safe_stem,
     save_queue,
 )
 from ..core.demux_runner import DemuxRunner
+from ..core.probe_worker import ProbeWorker
 from ..i18n import i18n, tr
 from ..runtime_log import log_runtime
 from ..settings import demux_queue_file, normalise_path  # PATH CONVENTION
 from ..theme import ICONS, build_stylesheet, palette, svg_icon
-from ..widgets import FileDropLineEdit, NoWheelComboBox, show_warning
+from ..widgets import FileDropLineEdit, NoWheelComboBox, WheelForwardingTableView, show_warning
 
 
 class ProgressDelegate(QStyledItemDelegate):
@@ -142,6 +142,10 @@ class DemuxPage(QWidget):
         self._probe_timer.setSingleShot(True)
         self._probe_timer.setInterval(350)
         self._probe_timer.timeout.connect(self._probe_tracks)
+        # FFprobe runs off the GUI thread; a generation counter discards the
+        # answer of a superseded probe when the user edits the input quickly.
+        self._probe_worker: ProbeWorker | None = None
+        self._probe_gen = 0
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._tick_elapsed)
@@ -366,7 +370,7 @@ class DemuxPage(QWidget):
         self._add_toolbar(header)
         top_layout.addLayout(header)
 
-        self.table = QTableView()
+        self.table = WheelForwardingTableView()
         self.table.setModel(QStandardItemModel(0, len(self.COLUMNS)))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -554,16 +558,29 @@ class DemuxPage(QWidget):
         self._chapters = []
         self._duration = 0.0
         self._probe_error = ""
+        self._resolved_input = ""
         model = self.track_table.model()
         model.removeRows(0, model.rowCount())
         if not path or not (os.path.isfile(path) or os.path.isdir(path)):
             self._set_probe_status()
             return
-        playlist_path = None
+        playlist_path = ""
         if 0 <= self.playlist_combo.currentIndex() < len(self._playlists):
             playlist_path = self._playlists[self.playlist_combo.currentIndex()].path
-        tracks, chapters, duration, error, resolved = probe_source(
-            path, self.settings.ffprobe, playlist_path)
+        # Bump the generation so any in-flight probe is ignored when it returns.
+        self._probe_gen += 1
+        generation = self._probe_gen
+        self._set_probe_status("demux.probing")
+        worker = ProbeWorker(generation, path, self.settings.ffprobe, playlist_path, self)
+        worker.result.connect(self._on_probe_result)
+        worker.finished.connect(worker.deleteLater)
+        self._probe_worker = worker
+        worker.start()
+
+    def _on_probe_result(self, generation, tracks, chapters, duration, error, resolved) -> None:
+        if generation != self._probe_gen:
+            return  # a newer probe has superseded this result
+        self._probe_worker = None
         self._resolved_input = resolved
         self._probe_error = error
         if error:
@@ -656,6 +673,8 @@ class DemuxPage(QWidget):
     def _reset_form(self) -> None:
         """Reset every field when the new-task dialog is opened again."""
         self._probe_timer.stop()
+        self._probe_gen += 1  # discard any in-flight probe result
+        self._probe_worker = None
         # Block signals so clearing the input does not schedule a stale probe.
         self.input_edit.blockSignals(True)
         self.output_edit.blockSignals(True)
@@ -766,7 +785,7 @@ class DemuxPage(QWidget):
             self._job_rows[job.id] = row
             selected_count = sum(1 for t in job.tracks if t.selected)
             values = [
-                str(job.id), job.input, job.output_dir,
+                str(row + 1), job.input, job.output_dir,
                 str(selected_count), self._status_text(job.status),
             ]
             items = [QStandardItem(value) for value in values]

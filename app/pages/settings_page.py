@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -87,19 +88,31 @@ def _request(url: str):
     return urllib.request.Request(url, headers={"User-Agent": "RipToolkits"})
 
 
-def _windows_asset(data: dict) -> tuple[str, str]:
-    """Pick the Windows x64 EXE asset from a GitHub release payload."""
+def _windows_asset(data: dict) -> tuple[str, str, str]:
+    """Pick the Windows x64 EXE asset and its SHA256 digest from a release.
+
+    GitHub publishes ``digest: sha256:<hex>`` for release assets.  We prefer
+    that authoritative value; a release body may also carry a bare SHA256.
+    """
     for asset in data.get("assets") or []:
         name = str(asset.get("name") or "")
         lowered = name.lower()
         if lowered.endswith(".exe") and ("win-x64" in lowered or "win64" in lowered or "windows" in lowered):
-            return str(asset.get("browser_download_url") or ""), name
-    return "", ""
+            url = str(asset.get("browser_download_url") or "")
+            digest = str(asset.get("digest") or "")
+            if digest.lower().startswith("sha256:"):
+                digest = digest.split(":", 1)[1].strip()
+            if not digest:
+                body = str(data.get("body") or "")
+                match = re.search(r"\b([0-9a-fA-F]{64})\b", body)
+                digest = match.group(1) if match else ""
+            return url, name, digest.lower()
+    return "", "", ""
 
 
 class UpdateChecker(QThread):
     result = Signal(str, str)  # kind -> text
-    found = Signal(str, str, str)  # version tag, download URL, asset name
+    found = Signal(str, str, str, str)  # version tag, download URL, asset name, sha256
 
     def __init__(self, repo_url: str, parent=None):
         super().__init__(parent)
@@ -137,8 +150,8 @@ class UpdateChecker(QThread):
                 raise ValueError("no release found")
             if _version_tuple(latest) > _version_tuple(APP_VERSION_TAG):
                 self.result.emit("warning", tr("settings.updateAvailable", version=latest))
-                url, asset_name = _windows_asset(data)
-                self.found.emit(latest, url, asset_name)
+                url, asset_name, sha256 = _windows_asset(data)
+                self.found.emit(latest, url, asset_name, sha256)
             else:
                 self.result.emit("success", tr("settings.upToDate"))
         except Exception as exc:  # network / API errors must never crash the UI
@@ -160,14 +173,23 @@ class UpdateDownloader(QThread):
     finished_ok = Signal(str)  # saved path
     failed = Signal(str)
 
-    def __init__(self, url: str, target: str, parent=None):
+    def __init__(self, url: str, target: str, expected_sha: str = "", parent=None):
         super().__init__(parent)
         self.url = url
         self.target = target  # full local path, EXE directory
+        self.expected_sha = (expected_sha or "").strip().lower()
         self._cancelled = False
 
     def cancel(self) -> None:
         self._cancelled = True
+
+    @staticmethod
+    def _sha256_file(path: str) -> str:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def run(self) -> None:
         temp = self.target + ".part"
@@ -198,6 +220,22 @@ class UpdateDownloader(QThread):
                 except OSError:
                     pass
                 return
+            # Verify integrity against GitHub's published digest BEFORE the
+            # download can replace the running EXE.  A mismatch (or a partial
+            # body delivered by a proxy) deletes the file and reports failure.
+            if self.expected_sha:
+                actual = self._sha256_file(temp)
+                if actual != self.expected_sha:
+                    try:
+                        os.remove(temp)
+                    except OSError:
+                        pass
+                    log_runtime(
+                        "settings.update.hashMismatch", level="ERROR",
+                        expected=self.expected_sha, actual=actual,
+                    )
+                    self.failed.emit(tr("settings.updateHashMismatch"))
+                    return
             os.replace(temp, self.target)
             self.finished_ok.emit(self.target)
         except Exception as exc:
@@ -515,7 +553,7 @@ class SettingsPage(QWidget):
         log_runtime("settings.update.background", repo=self.settings.repo_url)
         self._bg_checker.start()
 
-    def _on_background_found(self, version: str, url: str, asset_name: str) -> None:
+    def _on_background_found(self, version: str, url: str, asset_name: str, sha256: str) -> None:
         self._update_version = version
         self.update_status.setText(tr("settings.updateAvailable", version=version))
         self.update_status.setStyleSheet(
@@ -536,7 +574,7 @@ class SettingsPage(QWidget):
         log_runtime("settings.update.check", repo=self.settings.repo_url)
         self._checker.start()
 
-    def _on_update_found(self, version: str, url: str, asset_name: str) -> None:
+    def _on_update_found(self, version: str, url: str, asset_name: str, sha256: str) -> None:
         """Ask whether to download the discovered version (Cancel just closes)."""
         message = tr("settings.newVersionAsk", version=version)
         if not ask_yes_no(self, tr("settings.newVersionTitle"), message):
@@ -547,7 +585,7 @@ class SettingsPage(QWidget):
         target = os.path.join(str(app_dir()), asset_name)
         self.update_status.setText(tr("settings.downloading"))
         self.check_btn.setEnabled(False)
-        self._downloader = UpdateDownloader(url, target, self)
+        self._downloader = UpdateDownloader(url, target, sha256, self)
         self._downloader.progress.connect(self._on_download_progress)
         self._downloader.finished_ok.connect(self._on_download_finished)
         self._downloader.failed.connect(self._on_download_failed)
