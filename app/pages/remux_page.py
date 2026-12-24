@@ -65,6 +65,9 @@ from ..widgets import NoWheelComboBox, show_warning
 # so the two fields line up when stacked in their respective sections.
 CHAPTER_FORMAT_WIDTH = 160
 
+# Chapter text files belong to the Chapters module, never to the input list.
+CHAPTER_FILE_SUFFIXES = {".txt", ".ffmeta"}
+
 
 class PathDelegate(QStyledItemDelegate):
     """Elide long paths on the right so the drive/root stays visible."""
@@ -261,13 +264,17 @@ class RemuxPage(QWidget):
                            for new, old in enumerate(order)}
 
     def _apply_track_defaults(self) -> None:
-        """First track of each kind is default; set the default language."""
+        """First track of each kind is default; keep probed source languages."""
         seen: set[str] = set()
         for item in self._inputs:
             for track in item.tracks:
                 if track.kind not in ("video", "audio", "subtitle"):
                     continue
-                if not track.out_language:
+                # Preserve the language read from the source (e.g. fre / chi).
+                # A placeholder is only needed when the source carries no
+                # language tag; filling "eng" unconditionally used to hide the
+                # real language in both the table and the output metadata.
+                if not track.out_language and not track.language:
                     track.out_language = "und" if track.kind == "video" else "eng"
                 if track.kind not in seen:
                     seen.add(track.kind)
@@ -409,9 +416,14 @@ class RemuxPage(QWidget):
         self.chapter_file_btn.setObjectName("formButton")
         self.chapter_file_btn.setFixedWidth(68)
         self.chapter_file_btn.clicked.connect(self._browse_chapter_file)
+        self.chapter_file_clear_btn = QPushButton(tr("common.clear"))
+        self.chapter_file_clear_btn.setObjectName("formButton")
+        self.chapter_file_clear_btn.setFixedWidth(52)
+        self.chapter_file_clear_btn.clicked.connect(self._clear_chapter_file)
         pick.addWidget(self.chapter_input_combo, 1)
         pick.addWidget(self.chapter_file_edit, 1)
         pick.addWidget(self.chapter_file_btn)
+        pick.addWidget(self.chapter_file_clear_btn)
 
         self.chapter_format_label = QLabel(tr("remux.chapter.nameFormat"))
         self._label_keys.append((self.chapter_format_label, "remux.chapter.nameFormat"))
@@ -624,10 +636,20 @@ class RemuxPage(QWidget):
             self.chapter_file_edit.setText(path)
             self._refresh_chapters()
 
+    def _clear_chapter_file(self) -> None:
+        if self._busy:
+            return
+        self.chapter_file_edit.setText("")
+        self._refresh_chapters()
+
     def _add_input_paths(self, paths: list[str]) -> None:
+        rejected: list[str] = []
         for raw in paths:
             path = normalise_path(raw)
             if not path or not os.path.isfile(path):
+                continue
+            if Path(path).suffix.lower() in CHAPTER_FILE_SUFFIXES:
+                rejected.append(Path(path).name)
                 continue
             if any(item.path == path for item in self._inputs):
                 continue
@@ -635,6 +657,10 @@ class RemuxPage(QWidget):
             self._inputs.append(RemuxInput(path=path))
             self._playlists[source] = []
             self._probe_input(source)
+        if rejected:
+            message = tr("remux.msg.chapterFileAsInput", names=", ".join(rejected))
+            self.messageChanged.emit(message, "warning")
+            show_warning(self, tr("common.warning"), message)
         self._refresh_input_list()
         if self._inputs:
             self.input_list.setCurrentRow(len(self._inputs) - 1)
@@ -919,6 +945,7 @@ class RemuxPage(QWidget):
         is_file = self.chapter_source_combo.currentData() == "file"
         self.chapter_file_edit.setVisible(is_file)
         self.chapter_file_btn.setVisible(is_file)
+        self.chapter_file_clear_btn.setVisible(is_file)
         self.chapter_input_combo.setVisible(not is_file)
 
     def _refresh_chapters(self) -> None:
@@ -1061,7 +1088,7 @@ class RemuxPage(QWidget):
         for widget in (self.add_files_btn, self.remove_input_btn,
                        self.move_up_btn, self.move_down_btn, self.chapter_source_combo,
                        self.chapter_input_combo, self.chapter_file_btn,
-                       self.chapter_format_combo, self.output_btn):
+                       self.chapter_file_clear_btn, self.chapter_format_combo, self.output_btn):
             widget.setEnabled(enabled)
         self.cover_btn.setEnabled(enabled and bool(self._current_cover_mode()))
         self.cover_edit.setEnabled(enabled and bool(self._current_cover_mode()))
@@ -1121,6 +1148,7 @@ class RemuxPage(QWidget):
         self.output_btn.setText(tr("common.browse"))
         self.cover_btn.setText(tr("common.browse"))
         self.chapter_file_btn.setText(tr("common.browse"))
+        self.chapter_file_clear_btn.setText(tr("common.clear"))
         if hasattr(self, "_chapter_toggle"):
             self._chapter_toggle.setText(tr(
                 "remux.chapter.collapse" if self._chapter_toggle.isChecked()
