@@ -73,6 +73,7 @@ class BaseRunner(QObject):
         self._finalized = True
         self._paused_at = 0.0
         self._log_has_content = False
+        self._shutting_down = False
         self._watchdog = QTimer(self)
         self._watchdog.setInterval(2000)
         self._watchdog.timeout.connect(self._check_stalled)
@@ -215,7 +216,7 @@ class BaseRunner(QObject):
         self.queueChanged.emit()
 
     def start_next(self) -> None:
-        if self.current is not None:
+        if self._shutting_down or self.current is not None:
             return
         for job in self.jobs:
             if job.status == "queued":
@@ -231,3 +232,40 @@ class BaseRunner(QObject):
         self.queueChanged.emit()
         if self.current is None:
             self.start_next()
+
+    # ---- shutdown ---------------------------------------------------------
+    def has_active(self) -> bool:
+        """Whether a job is currently running or suspended in this runner."""
+        return self.current is not None and self.current.status in ("running", "paused")
+
+    def shutdown(self) -> None:
+        """Terminate all live work synchronously before the application exits.
+
+        Qt destroys child QProcess objects on window close; letting that happen
+        without aborting first kills ffmpeg/mkvmerge mid-write and leaks
+        half-finished outputs, 2-pass stats and multi-GB temp directories.
+        """
+        self._shutting_down = True
+        current = self.current
+        if current is not None and current.status == "paused":
+            try:
+                self._resume_processes(self._pause_targets(current))
+            except Exception:
+                pass
+        if self.has_active():
+            self.abort(current)
+        for job in self.jobs:
+            if job.status == "queued":
+                job.status = "aborted"
+                job.error = "Application closed"
+        proc = self._process
+        if proc is not None:
+            try:
+                if proc.state() != QProcess.NotRunning:
+                    proc.waitForFinished(5000)
+                    if proc.state() != QProcess.NotRunning:
+                        proc.kill()
+                        proc.waitForFinished(2000)
+            except RuntimeError:
+                pass
+        self._stop_watchdog()

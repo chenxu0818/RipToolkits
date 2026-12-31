@@ -728,12 +728,12 @@ class DemuxPage(QWidget):
             id=self._next_id, input=source, output_dir=output_dir,
             tracks=[Track(**track.to_dict()) for track in self._tracks],
             export_chapters=self._export_chapters,
+            chapters=list(self._chapters) if self._export_chapters else [],
+            duration=self._duration,
             forced_only=self.forced_check.isChecked(),
             split_truehd=self.split_check.isChecked(),
         )
         self._next_id += 1
-        self.runner.set_chapters(self._chapters if job.export_chapters else [])
-        self.runner.set_duration(self._duration)
         self.runner.enqueue(job, start=True)
         self.messageChanged.emit(tr("demux.msg.added"), "success")
         self.form_dialog.accept()

@@ -48,6 +48,7 @@ from ..version import (
 )
 
 _CA_BUNDLE = resource_dir() / "resources" / "cacert.pem"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _ca_context() -> ssl.SSLContext | None:
@@ -193,6 +194,15 @@ class UpdateDownloader(QThread):
 
     def run(self) -> None:
         temp = self.target + ".part"
+        # An update may never replace the running EXE without a published
+        # SHA256 digest: a missing/blank value from the API must fail closed.
+        if not _SHA256_RE.match(self.expected_sha):
+            log_runtime(
+                "settings.update.hashMissing", level="ERROR",
+                digest=self.expected_sha,
+            )
+            self.failed.emit(tr("settings.updateHashUnavailable"))
+            return
         try:
             context = _ca_context()
             try:
@@ -223,19 +233,18 @@ class UpdateDownloader(QThread):
             # Verify integrity against GitHub's published digest BEFORE the
             # download can replace the running EXE.  A mismatch (or a partial
             # body delivered by a proxy) deletes the file and reports failure.
-            if self.expected_sha:
-                actual = self._sha256_file(temp)
-                if actual != self.expected_sha:
-                    try:
-                        os.remove(temp)
-                    except OSError:
-                        pass
-                    log_runtime(
-                        "settings.update.hashMismatch", level="ERROR",
-                        expected=self.expected_sha, actual=actual,
-                    )
-                    self.failed.emit(tr("settings.updateHashMismatch"))
-                    return
+            actual = self._sha256_file(temp)
+            if actual != self.expected_sha:
+                try:
+                    os.remove(temp)
+                except OSError:
+                    pass
+                log_runtime(
+                    "settings.update.hashMismatch", level="ERROR",
+                    expected=self.expected_sha, actual=actual,
+                )
+                self.failed.emit(tr("settings.updateHashMismatch"))
+                return
             os.replace(temp, self.target)
             self.finished_ok.emit(self.target)
         except Exception as exc:
@@ -582,6 +591,11 @@ class SettingsPage(QWidget):
         if not url or not asset_name:
             show_warning(self, tr("common.error"), tr("settings.downloadNoAsset"))
             return
+        if not _SHA256_RE.match((sha256 or "").strip().lower()):
+            log_runtime("settings.update.hashMissing", level="ERROR", digest=sha256)
+            show_warning(self, tr("common.error"), tr("settings.updateHashUnavailable"))
+            self.update_status.setText(tr("settings.updateHashUnavailable"))
+            return
         target = os.path.join(str(app_dir()), asset_name)
         self.update_status.setText(tr("settings.downloading"))
         self.check_btn.setEnabled(False)
@@ -609,9 +623,11 @@ class SettingsPage(QWidget):
         self.update_status.setStyleSheet(f"color: {self.colors.get('danger', '#e05561')};")
         show_warning(self, tr("common.error"), message)
 
-    @staticmethod
-    def _launch_new_version(path: str) -> None:
-        """Flag the new EXE for main() to start after this instance fully exits."""
+    def _launch_new_version(self, path: str) -> None:
+        """Stop live jobs, then flag the new EXE for main() to start after exit."""
+        window = self.window()
+        if window is not None and hasattr(window, "shutdown_tasks"):
+            window.shutdown_tasks()
         app = QApplication.instance()
         if app is not None:
             # main() reads this after the event loop stops and the single-instance

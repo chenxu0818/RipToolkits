@@ -53,6 +53,7 @@ class _PrepareWorker(QThread):
         self._ffprobe = ffprobe or str(Path(mkvmerge).parent.parent / "ffmpeg" / "ffprobe.exe")
         self._result: tuple[RemuxJob, str, list[str], str] | None = None
         self._cancelled = False
+        self.temp_dir = ""
 
     def cancel(self) -> None:
         """Request abort; the poll callback kills the running mkvmerge child."""
@@ -70,6 +71,7 @@ class _PrepareWorker(QThread):
             self._result = self._job, "", [], f"Timestamp rebuild failed: {exc}"
         if self._result:
             prepared, temp_dir, lines, error = self._result
+            self.temp_dir = temp_dir
             self.prepared.emit(self._job, prepared, temp_dir, list(lines), error)
 
 
@@ -450,5 +452,19 @@ class RemuxRunner(BaseRunner):
                 self.start_next()
                 return
             self._end_job("aborted")
+
+    def shutdown(self) -> None:
+        """Also wait for the timestamp-rebuild worker and remove its temp dir."""
+        worker = self._prepare_worker
+        super().shutdown()
+        if worker is not None:
+            if worker.isRunning():
+                worker.wait(10000)
+            if worker.temp_dir:
+                shutil.rmtree(worker.temp_dir, ignore_errors=True)
+        if self._temp_dir:
+            shutil.rmtree(self._temp_dir, ignore_errors=True)
+            self._temp_dir = ""
+        self._prepared_job = None
 
     # remove / clear_finished / start_next / start_all are shared in BaseRunner.

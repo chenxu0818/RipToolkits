@@ -28,7 +28,7 @@ from .runtime_log import log_runtime
 from .settings import resource_dir
 from .theme import ICONS, build_stylesheet, palette, svg_icon
 from .version import APP_VERSION_TAG
-from .widgets import NoWheelComboBox
+from .widgets import NoWheelComboBox, ask_yes_no
 
 
 class MainWindow(QMainWindow):
@@ -70,6 +70,7 @@ class MainWindow(QMainWindow):
         self._build_pages()
         self._connect_signals()
         self._update_marker = ""
+        self._closing = False
         self.apply_theme(settings.theme)
         self.retranslate()
         self._navigate(0)
@@ -323,7 +324,24 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         QApplication.alert(self, 0)
 
+    def shutdown_tasks(self) -> None:
+        """Abort every live job synchronously before exit or update relaunch."""
+        for runner in (self.runner, self.demux_page.runner, self.remux_page.runner):
+            try:
+                runner.shutdown()
+            except Exception as exc:
+                log_runtime("app.shutdown.runnerFailed", level="ERROR", reason=exc)
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        if not self._closing and any(
+            runner.has_active()
+            for runner in (self.runner, self.demux_page.runner, self.remux_page.runner)
+        ):
+            if not ask_yes_no(self, tr("common.closeActiveTitle"), tr("common.closeActiveAsk")):
+                event.ignore()
+                return
+        self._closing = True
+        self.shutdown_tasks()
         self.reencode_page.persist_queue()
         self.demux_page.persist_queue()
         self.settings.sync()

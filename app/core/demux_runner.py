@@ -16,7 +16,6 @@ from PySide6.QtCore import QProcess
 
 from .base_runner import BaseRunner, format_seconds as _format_seconds, parse_out_time as _parse_out_time
 from .demux import (
-    Chapter,
     DemuxJob,
     Track,
     build_step_args,
@@ -30,8 +29,6 @@ from ..settings import log_dir
 class DemuxRunner(BaseRunner):
     def __init__(self, ffmpeg: str, parent=None):
         super().__init__(ffmpeg, parent)
-        self._chapters: list[Chapter] = []
-        self._duration = 0.0
         self._steps: list[tuple[Track, str, str]] = []  # (track, output, kind)
         self._step_index = 0
         self._step_start = 0.0
@@ -167,7 +164,7 @@ class DemuxRunner(BaseRunner):
                 self._step_time = _parse_out_time(line)
                 self._update_progress()
             elif line in ("progress=end",):
-                self._step_time = max(self._step_time, self._duration)
+                self._step_time = max(self._step_time, job.duration)
             elif line.startswith(("speed=", "total_size=")):
                 if line.startswith("speed="):
                     job.speed = line.split("=", 1)[1]
@@ -226,8 +223,8 @@ class DemuxRunner(BaseRunner):
         if job is None:
             return
         total = max(1, len(self._steps))
-        if self._duration > 0:
-            fraction = min(1.0, max(0.0, self._step_time / self._duration))
+        if job.duration > 0:
+            fraction = min(1.0, max(0.0, self._step_time / job.duration))
         else:
             fraction = 1.0 if self._step_time > 0 else 0.0
         job.progress = min(100.0, (self._step_index + fraction) / total * 100.0)
@@ -261,8 +258,8 @@ class DemuxRunner(BaseRunner):
             # Keep the progress reached so far - abort is not a completed job.
             self._append_log(job, ["Job aborted by user"] + summary)
         else:
-            if job.export_chapters and self._chapters:
-                path = write_chapters(job, self._chapters)
+            if job.export_chapters and job.chapters:
+                path = write_chapters(job, job.chapters)
                 if path:
                     self._append_log(job, [f"Chapters exported: {path}"])
             self._append_log(job, ["All tracks extracted successfully"] + summary)
@@ -279,9 +276,3 @@ class DemuxRunner(BaseRunner):
         if self.current is job and job.status in ("running", "paused"):
             self._failure = "Aborted by user"
             self._end_job("aborted")
-
-    def set_chapters(self, chapters: list[Chapter]) -> None:
-        self._chapters = list(chapters)
-
-    def set_duration(self, duration: float) -> None:
-        self._duration = max(0.0, duration)

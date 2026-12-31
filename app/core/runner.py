@@ -378,7 +378,7 @@ class JobRunner(BaseRunner):
         self._encoder_process = None
 
     def start_next(self) -> None:
-        if self.current is not None:
+        if self._shutting_down or self.current is not None:
             return
         for job in self.jobs:
             if job.status == "queued":
@@ -445,6 +445,32 @@ class JobRunner(BaseRunner):
         job.speed = "-"
         self.jobChanged.emit(job)
         self.start_next()
+
+    def shutdown(self) -> None:
+        """Stop the whole encoding pipeline and clean 2-pass files on exit."""
+        self._shutting_down = True
+        current = self.current
+        if current is not None and current.status == "paused":
+            try:
+                self._resume_processes(self._processes)
+            except Exception:
+                pass
+        if self.has_active():
+            self.abort(current)
+        for job in self.jobs:
+            if job.status == "queued":
+                job.status = "aborted"
+                cleanup_2pass_files(job)
+        for proc in list(self._processes):
+            try:
+                if proc.state() != QProcess.NotRunning:
+                    proc.waitForFinished(5000)
+                    if proc.state() != QProcess.NotRunning:
+                        proc.kill()
+                        proc.waitForFinished(2000)
+            except RuntimeError:
+                pass
+        self._stop_watchdog()
 
     def remove(self, job: EncodeJob) -> None:
         if job is self.current:

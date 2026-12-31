@@ -217,6 +217,8 @@ class DemuxJob:
     output_dir: str
     tracks: list[Track] = field(default_factory=list)
     export_chapters: bool = True
+    chapters: list[Chapter] = field(default_factory=list)
+    duration: float = 0.0
     forced_only: bool = False
     split_truehd: bool = False
     angle: int = 1
@@ -260,6 +262,8 @@ class DemuxJob:
             "id": self.id, "input": self.input, "output_dir": self.output_dir,
             "tracks": [t.to_dict() for t in self.tracks],
             "export_chapters": self.export_chapters, "forced_only": self.forced_only,
+            "chapters": [{"time": c.time, "title": c.title} for c in self.chapters],
+            "duration": self.duration,
             "split_truehd": self.split_truehd, "angle": self.angle,
             "status": "finished" if self.status in ("finished", "aborted") else "queued",
             "progress": self.progress, "elapsed": self.elapsed,
@@ -274,6 +278,11 @@ class DemuxJob:
             output_dir=str(data.get("output_dir", "")),
             tracks=[Track.from_dict(t) for t in data.get("tracks", []) if isinstance(t, dict)],
             export_chapters=bool(data.get("export_chapters", True)),
+            chapters=[
+                Chapter(time=float(c.get("time", 0.0) or 0.0), title=str(c.get("title", "")))
+                for c in (data.get("chapters") or []) if isinstance(c, dict)
+            ],
+            duration=float(data.get("duration", 0.0) or 0.0),
             forced_only=bool(data.get("forced_only", False)),
             split_truehd=bool(data.get("split_truehd", False)),
             angle=int(data.get("angle", 1) or 1),
